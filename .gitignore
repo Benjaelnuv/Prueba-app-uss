@@ -1,0 +1,4 @@
+*.db
+*.apk
+__pycache__/
+.env
