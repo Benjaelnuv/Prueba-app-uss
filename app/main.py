@@ -6,7 +6,8 @@ from fastapi import FastAPI
 from app.config import Config
 from app.db import crear_pool
 from app.eventos import BusEventos
-from app.routers import admin, auth, eventos, inventario, menu, salud, usuarios, ventas
+from app.routers import (admin, auth, cierres, encargos, eventos, exportes, fiados, inventario,
+                         menu, metricas, salud, usuarios, ventas)
 
 
 def crear_app(config: Config | None = None) -> FastAPI:
@@ -30,6 +31,7 @@ def crear_app(config: Config | None = None) -> FastAPI:
         lifespan=ciclo_de_vida,
     )
     app.state.config = cfg
-    for modulo in (salud, auth, admin, usuarios, inventario, menu, ventas, eventos):
+    for modulo in (salud, auth, admin, usuarios, inventario, menu, ventas, encargos, fiados,
+                   cierres, metricas, exportes, eventos):
         app.include_router(modulo.router)
     return app

@@ -11,7 +11,7 @@ from tests.ayudas import SECRETO, auth, sql, token_forjado
 def _crear_datos_de_local(client, token_dueno: str, token_vendedor: str, nombre: str) -> dict:
     h = auth(token_dueno)
     client.post("/api/insumos", headers=h, json={"nombre": f"Arroz {nombre}", "stock": 5})
-    almuerzo = client.post("/api/almuerzos", headers=h, json={"nombre": f"Pollo {nombre}", "precio": 3000})
+    almuerzo = client.post("/api/almuerzos", headers=h, json={"nombre": f"Pollo {nombre}", "precio": 3000, "porciones_disponibles": 10})
     assert almuerzo.status_code == 201
     venta = client.post("/api/ventas", headers=auth(token_vendedor), json={
         "client_uuid": str(uuid.uuid4()),

@@ -34,7 +34,7 @@ def test_vendedor_no_ve_costos_ni_gestiona_usuarios(client, escenario):
 def test_vendedor_puede_operar_stock_menu_y_ventas(client, escenario):
     v = auth(escenario["tokens"]["a_vendedor"])
     d = auth(escenario["tokens"]["a_dueno"])
-    almuerzo = client.post("/api/almuerzos", headers=d, json={"nombre": "Lentejas", "precio": 3500})
+    almuerzo = client.post("/api/almuerzos", headers=d, json={"nombre": "Lentejas", "precio": 3500, "porciones_disponibles": 10})
     assert almuerzo.status_code == 201
     assert client.get("/api/stock", headers=v).status_code == 200
     assert client.get("/api/almuerzos", headers=v).status_code == 200

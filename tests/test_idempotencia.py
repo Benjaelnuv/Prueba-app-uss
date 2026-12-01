@@ -5,7 +5,7 @@ UUID_VENTA = "77777777-7777-7777-7777-777777777777"
 
 def _preparar(client, escenario):
     h = auth(escenario["tokens"]["a_dueno"])
-    almuerzo = client.post("/api/almuerzos", headers=h, json={"nombre": "Cazuela", "precio": 4000})
+    almuerzo = client.post("/api/almuerzos", headers=h, json={"nombre": "Cazuela", "precio": 4000, "porciones_disponibles": 10})
     return almuerzo.json()["id"]
 
 
@@ -41,7 +41,7 @@ def test_total_se_calcula_en_servidor_y_no_se_duplica(client, escenario):
 def test_mismo_uuid_en_locales_distintos_son_ventas_distintas(client, escenario):
     almuerzo_a = _preparar(client, escenario)
     b = client.post("/api/almuerzos", headers=auth(escenario["tokens"]["b_dueno"]),
-                    json={"nombre": "Cazuela B", "precio": 5000}).json()["id"]
+                    json={"nombre": "Cazuela B", "precio": 5000, "porciones_disponibles": 10}).json()["id"]
     ra = client.post("/api/ventas", headers=auth(escenario["tokens"]["a_vendedor"]), json=_venta(almuerzo_a))
     rb = client.post("/api/ventas", headers=auth(escenario["tokens"]["b_vendedor"]), json=_venta(b))
     assert ra.status_code == 201 and rb.status_code == 201

@@ -35,13 +35,13 @@ def test_migracion_editada_despues_de_aplicarse_se_rechaza(tmp_path):
 def test_migracion_nueva_se_aplica_una_sola_vez(tmp_path):
     carpeta = tmp_path / "mig"
     shutil.copytree(CARPETA_MIGRACIONES, carpeta)
-    (carpeta / "004_prueba.sql").write_text("CREATE TABLE prueba_migracion (id int);", encoding="utf-8")
+    (carpeta / "099_prueba.sql").write_text("CREATE TABLE prueba_migracion (id int);", encoding="utf-8")
     try:
-        assert migrar(URL_TEST, carpeta) == ["004_prueba.sql"]
+        assert migrar(URL_TEST, carpeta) == ["099_prueba.sql"]
         assert migrar(URL_TEST, carpeta) == []
     finally:
         sql("DROP TABLE IF EXISTS prueba_migracion")
-        sql("DELETE FROM schema_migrations WHERE version = 4")
+        sql("DELETE FROM schema_migrations WHERE version = 99")
 
 
 def test_columnas_de_tiempo_son_timestamptz():

@@ -65,7 +65,7 @@ def test_evento_llega_solo_al_local_que_corresponde(servidor_real, escenario):
     t = escenario["tokens"]
     with httpx.Client(base_url=base, timeout=10) as api:
         almuerzo = api.post("/api/almuerzos", headers=auth(t["a_dueno"]),
-                            json={"nombre": "Tallarines", "precio": 3800}).json()["id"]
+                            json={"nombre": "Tallarines", "precio": 3800, "porciones_disponibles": 10}).json()["id"]
         with Lector(base, t["a_dueno"]) as dueno_a, Lector(base, t["b_dueno"]) as dueno_b:
             venta = api.post("/api/ventas", headers=auth(t["a_vendedor"]), json={
                 "client_uuid": str(uuid.uuid4()), "medio_pago": "efectivo",
@@ -91,7 +91,7 @@ def test_reintentos_concurrentes_crean_una_sola_venta(servidor_real, escenario):
     t = escenario["tokens"]
     with httpx.Client(base_url=base, timeout=10) as api:
         almuerzo = api.post("/api/almuerzos", headers=auth(t["a_dueno"]),
-                            json={"nombre": "Sopa de verduras", "precio": 2500}).json()["id"]
+                            json={"nombre": "Sopa de verduras", "precio": 2500, "porciones_disponibles": 50}).json()["id"]
         cuerpo = {"client_uuid": str(uuid.uuid4()), "medio_pago": "efectivo",
                   "items": [{"almuerzo_id": almuerzo, "cantidad": 1}]}
 

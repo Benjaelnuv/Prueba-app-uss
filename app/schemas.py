@@ -1,5 +1,5 @@
 """Esquemas de entrada. extra='forbid' rechaza campos no esperados (p. ej. local_id)."""
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -85,3 +85,82 @@ class EventoVenta(BaseModel):
     total: Decimal
     medio_pago: MedioPago
     creado_en: datetime
+
+
+# ----------------------------------------------------------- Fase 2: operación rural
+
+class EncargoIn(BaseModel):
+    model_config = ESTRICTO
+    client_uuid: UUID
+    cliente_nombre: str = Field(min_length=2, max_length=120)
+    hora_retiro: datetime
+    modalidad: Literal["servir", "llevar"]
+    items: list[ItemVentaIn] = Field(min_length=1, max_length=50)
+
+    @field_validator("hora_retiro")
+    @classmethod
+    def con_zona(cls, valor: datetime) -> datetime:
+        if valor.tzinfo is None:
+            raise ValueError("hora_retiro debe incluir zona horaria (ej. 2025-05-12T13:00:00-04:00)")
+        return valor
+
+
+class EntregaIn(BaseModel):
+    model_config = ESTRICTO
+    medio_pago: MedioPago
+
+
+class PagoFiadoIn(BaseModel):
+    model_config = ESTRICTO
+    client_uuid: UUID
+    monto: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    medio_pago: Literal["efectivo", "transferencia", "tarjeta"]
+
+
+class MovimientoIn(BaseModel):
+    model_config = ESTRICTO
+    client_uuid: UUID
+    insumo_id: int = Field(gt=0)
+    tipo: Literal["entrada", "salida", "merma"]
+    cantidad: Decimal = Field(gt=0, max_digits=12, decimal_places=3)
+    nota: str = Field(default="", max_length=200)
+
+
+class IngredienteIn(BaseModel):
+    model_config = ESTRICTO
+    insumo_id: int = Field(gt=0)
+    cantidad: Decimal = Field(gt=0, max_digits=12, decimal_places=3)
+
+
+class RecetaIn(BaseModel):
+    model_config = ESTRICTO
+    ingredientes: list[IngredienteIn] = Field(max_length=50)
+
+
+class AlmuerzoPatch(BaseModel):
+    model_config = ESTRICTO
+    precio: Decimal | None = Field(default=None, ge=0)
+    descripcion: str | None = Field(default=None, max_length=500)
+    activo: bool | None = None
+
+
+class InsumoPatch(BaseModel):
+    model_config = ESTRICTO
+    costo_unitario: Decimal | None = Field(default=None, ge=0)
+    stock_minimo: Decimal | None = Field(default=None, ge=0)
+
+
+class PorcionMenuIn(BaseModel):
+    model_config = ESTRICTO
+    almuerzo_id: int = Field(gt=0)
+    porciones: int = Field(ge=0, le=1000)
+
+
+class MenuIn(BaseModel):
+    model_config = ESTRICTO
+    porciones: list[PorcionMenuIn] = Field(min_length=1, max_length=100)
+
+
+class CierreIn(BaseModel):
+    model_config = ESTRICTO
+    fecha: date | None = None
