@@ -1,0 +1,170 @@
+package com.tienda.shared.red
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+// DTOs del contrato del backend FastAPI (Fase 1-2). Los montos viajan como texto decimal.
+
+@Serializable
+data class LoginRespuesta(
+    @SerialName("access_token") val accessToken: String,
+    val rol: String,
+    @SerialName("local_id") val localId: String? = null,
+)
+
+@Serializable
+data class ItemVentaDto(@SerialName("almuerzo_id") val almuerzoId: Long, val cantidad: Int)
+
+@Serializable
+data class VentaDto(
+    @SerialName("client_uuid") val clientUuid: String,
+    @SerialName("medio_pago") val medioPago: String,
+    @SerialName("cliente_nombre") val clienteNombre: String = "",
+    val items: List<ItemVentaDto>,
+)
+
+@Serializable
+data class VentaRespuesta(
+    val id: Long,
+    val total: String,
+    @SerialName("medio_pago") val medioPago: String,
+    val duplicada: Boolean = false,
+)
+
+@Serializable
+data class EncargoDto(
+    @SerialName("client_uuid") val clientUuid: String,
+    @SerialName("cliente_nombre") val clienteNombre: String,
+    @SerialName("hora_retiro") val horaRetiro: String,
+    val modalidad: String,
+    val items: List<ItemVentaDto>,
+)
+
+@Serializable
+data class EncargoRespuesta(
+    val id: Long,
+    val duplicada: Boolean = false,
+)
+
+@Serializable
+data class EncargoResumen(
+    val id: Long,
+    @SerialName("cliente_nombre") val clienteNombre: String,
+    @SerialName("hora_retiro") val horaRetiro: String,
+    val modalidad: String,
+    val estado: String,
+    @SerialName("venta_id") val ventaId: Long? = null,
+)
+
+@Serializable
+data class EntregaDto(@SerialName("medio_pago") val medioPago: String)
+
+@Serializable
+data class EntregaRespuesta(
+    @SerialName("encargo_id") val encargoId: Long,
+    val estado: String,
+    @SerialName("venta_id") val ventaId: Long,
+    val total: String,
+    @SerialName("medio_pago") val medioPago: String,
+    val duplicada: Boolean = false,
+)
+
+@Serializable
+data class CancelacionRespuesta(
+    @SerialName("encargo_id") val encargoId: Long,
+    val estado: String,
+    val duplicada: Boolean = false,
+)
+
+@Serializable
+data class PagoFiadoDto(
+    @SerialName("client_uuid") val clientUuid: String,
+    val monto: String,
+    @SerialName("medio_pago") val medioPago: String,
+)
+
+@Serializable
+data class PagoFiadoRespuesta(
+    @SerialName("pago_id") val pagoId: Long,
+    @SerialName("venta_id") val ventaId: Long,
+    val monto: String,
+    @SerialName("saldo_restante") val saldoRestante: String? = null,
+    val duplicado: Boolean = false,
+)
+
+@Serializable
+data class FiadoPendiente(
+    @SerialName("venta_id") val ventaId: Long,
+    @SerialName("cliente_nombre") val clienteNombre: String,
+    val total: String,
+    val pagado: String,
+    val saldo: String,
+)
+
+@Serializable
+data class MovimientoDto(
+    @SerialName("client_uuid") val clientUuid: String,
+    @SerialName("insumo_id") val insumoId: Long,
+    val tipo: String,
+    val cantidad: String,
+    val nota: String = "",
+)
+
+@Serializable
+data class MovimientoRespuesta(
+    @SerialName("movimiento_id") val movimientoId: Long,
+    val duplicado: Boolean = false,
+)
+
+@Serializable
+data class AlmuerzoResumen(
+    val id: Long,
+    val nombre: String,
+    val descripcion: String = "",
+    val precio: String,
+    @SerialName("porciones_disponibles") val porcionesDisponibles: Int,
+    val activo: Boolean = true,
+)
+
+@Serializable
+data class MetricasDto(
+    @SerialName("n_ventas") val nVentas: Int,
+    val ingresos: String,
+    val cobrado: String,
+    @SerialName("fiado_generado") val fiadoGenerado: String,
+    @SerialName("cartera_pendiente") val carteraPendiente: String,
+    @SerialName("costo_insumos") val costoInsumos: String,
+    @SerialName("costo_mermas") val costoMermas: String,
+    val costos: String,
+    @SerialName("ganancia_neta") val gananciaNeta: String,
+    @SerialName("margen_pct") val margenPct: Double? = null,
+    @SerialName("ticket_promedio") val ticketPromedio: String? = null,
+)
+
+@Serializable
+data class RankingDto(
+    @SerialName("almuerzo_id") val almuerzoId: Long,
+    val nombre: String,
+    val porciones: Int,
+    val ingresos: String,
+    val costo: String,
+    val ganancia: String,
+    @SerialName("margen_pct") val margenPct: Double? = null,
+    @SerialName("beneficio_costo") val beneficioCosto: Double? = null,
+)
+
+@Serializable
+data class MetricasRespuesta(
+    val periodo: String,
+    @SerialName("zona_horaria") val zonaHoraria: String,
+    @SerialName("en_curso") val enCurso: Boolean,
+    val metricas: MetricasDto,
+    @SerialName("metricas_anterior") val metricasAnterior: MetricasDto,
+    @SerialName("ranking_rentabilidad") val rankingRentabilidad: List<RankingDto> = emptyList(),
+)
+
+@Serializable
+data class ErrorDetalle(val detail: String = "")
+
+@Serializable
+data class LoginDto(val email: String, val password: String)
