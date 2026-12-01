@@ -63,7 +63,7 @@ async def exportar_ventas(request: Request, desde: date = Query(...), hasta: dat
                    v.medio_pago, v.estado_pago, v.cliente_nombre, v.total,
                    v.tipo_documento, v.folio_documento, v.rut_cliente, v.neto, v.iva
             FROM ventas v
-            WHERE v.local_id = %(l)s
+            WHERE v.local_id = %(l)s AND NOT v.anulada
               AND v.creado_en >= %(d)s::date::timestamp AT TIME ZONE %(z)s
               AND v.creado_en < (%(h)s::date + 1)::timestamp AT TIME ZONE %(z)s
             ORDER BY v.creado_en, v.id

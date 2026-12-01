@@ -1,0 +1,29 @@
+# Blueprint de Render: API de Mi Tienda con base PostgreSQL externa (Neon o Supabase).
+# Ningún secreto va aquí con valor. Las variables con `sync: false` se cargan en el panel de Render;
+# JWT_SECRET se genera en Render y nunca se escribe en el repositorio.
+services:
+  - type: web
+    name: mi-tienda-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    plan: starter
+    autoDeploy: true
+    envVars:
+      - key: ENTORNO
+        value: produccion
+      - key: DATABASE_URL          # cadena de Neon o Supabase con sslmode=require (cargar en el panel)
+        sync: false
+      - key: JWT_SECRET            # 32+ caracteres aleatorios, generados por Render
+        generateValue: true
+      - key: JWT_MINUTOS
+        value: "60"
+      - key: POOL_MIN
+        value: "1"
+      - key: POOL_MAX
+        value: "5"
+      - key: CONFIAR_PROXY         # Render termina HTTPS y reenvía la IP real del cliente
+        value: "1"
+      - key: JWT_SECRETS_ANTERIORES  # vacío salvo durante una rotación de clave
+        sync: false

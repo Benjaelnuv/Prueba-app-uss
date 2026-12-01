@@ -155,6 +155,7 @@ private fun PantallaPrincipal(sesion: Sesion, guardar: GuardarArchivo, alSalir: 
         add(Pestana("Inventario"))
         add(Pestana("Fiados"))
         if (esDueno) {
+            add(Pestana("Ventas"))
             add(Pestana("Métricas"))
             add(Pestana("Caja"))
             add(Pestana("Recetas"))
@@ -185,6 +186,7 @@ private fun PantallaPrincipal(sesion: Sesion, guardar: GuardarArchivo, alSalir: 
             "Encargos" -> PantallaEncargos(app)
             "Inventario" -> PantallaInventario(app, esDueno)
             "Fiados" -> PantallaFiados(app)
+            "Ventas" -> PantallaVentas(app)
             "Métricas" -> PantallaMetricas(app)
             "Caja" -> PantallaCaja(app)
             "Recetas" -> PantallaRecetas(app)

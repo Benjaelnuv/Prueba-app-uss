@@ -92,7 +92,7 @@ compose.desktop {
             packageName = "MiTienda"
             packageVersion = "5.0.0"           // MSI exige mayor > 0
             description = "Mi Tienda · ventas y control para locales rurales"
-            vendor = "Equipo Taller USS"
+            vendor = "Benjamín Bustos"
             windows {
                 menu = true
                 menuGroup = "Mi Tienda"

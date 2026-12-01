@@ -19,7 +19,7 @@ async def fiados_pendientes(request: Request, p: Principal = Depends(operativos)
             FROM ventas v
             LEFT JOIN (SELECT venta_id, SUM(monto) AS pagado FROM pagos_fiado
                        WHERE local_id = %s GROUP BY venta_id) pg ON pg.venta_id = v.id
-            WHERE v.local_id = %s AND v.medio_pago = 'fiado' AND v.estado_pago = 'pendiente'
+            WHERE v.local_id = %s AND v.medio_pago = 'fiado' AND v.estado_pago = 'pendiente' AND NOT v.anulada
             ORDER BY v.creado_en
             """,
             (p.local_id, p.local_id),
@@ -36,12 +36,14 @@ async def registrar_pago(venta_id: int, body: PagoFiadoIn, request: Request, res
         async with conn.transaction():
             # Bloquear la venta serializa los pagos del mismo fiado (no hay sobrepago posible).
             cursor = await conn.execute(
-                "SELECT id, total, medio_pago FROM ventas WHERE local_id = %s AND id = %s FOR UPDATE",
+                "SELECT id, total, medio_pago, anulada FROM ventas WHERE local_id = %s AND id = %s FOR UPDATE",
                 (p.local_id, venta_id),
             )
             venta = await cursor.fetchone()
             if venta is None:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "Venta no encontrada")
+            if venta["anulada"]:
+                raise HTTPException(409, "Esta venta está anulada: no admite abonos")
             if venta["medio_pago"] != "fiado":
                 raise HTTPException(422, "Solo se registran pagos de ventas fiadas")
 

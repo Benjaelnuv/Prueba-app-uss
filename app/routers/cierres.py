@@ -24,7 +24,7 @@ async def _totales_dia(conn, local_id: str, zona: str, dia: date) -> dict:
         ), ventas_dia AS (
             SELECT v.medio_pago, SUM(v.total) AS monto
             FROM ventas v, rango r
-            WHERE v.local_id = %(l)s AND v.medio_pago <> 'fiado'
+            WHERE v.local_id = %(l)s AND v.medio_pago <> 'fiado' AND NOT v.anulada
               AND v.creado_en >= r.ini AND v.creado_en < r.fin
             GROUP BY v.medio_pago
         ), pagos_dia AS (
@@ -46,7 +46,7 @@ async def _totales_dia(conn, local_id: str, zona: str, dia: date) -> dict:
     cursor = await conn.execute(
         """
         SELECT COUNT(*) AS n FROM ventas
-        WHERE local_id = %(l)s
+        WHERE local_id = %(l)s AND NOT anulada
           AND creado_en >= %(d)s::date::timestamp AT TIME ZONE %(z)s
           AND creado_en < (%(d)s::date + 1)::timestamp AT TIME ZONE %(z)s
         """,
@@ -60,7 +60,7 @@ async def _totales_dia(conn, local_id: str, zona: str, dia: date) -> dict:
         FROM ventas v
         LEFT JOIN (SELECT venta_id, SUM(monto) AS pagado FROM pagos_fiado
                    WHERE local_id = %(l)s GROUP BY venta_id) pg ON pg.venta_id = v.id
-        WHERE v.local_id = %(l)s AND v.medio_pago = 'fiado'
+        WHERE v.local_id = %(l)s AND v.medio_pago = 'fiado' AND NOT v.anulada
           AND v.creado_en < (%(d)s::date + 1)::timestamp AT TIME ZONE %(z)s
         """,
         {"l": local_id, "d": dia, "z": zona},

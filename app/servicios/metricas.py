@@ -59,6 +59,7 @@ WITH v AS (
     SELECT v.id, v.total, v.medio_pago
     FROM ventas v
     WHERE v.local_id = %(local)s AND v.creado_en >= %(ini)s AND v.creado_en < %(fin)s
+      AND NOT v.anulada
 ), costo_ventas AS (
     SELECT COALESCE(SUM(vi.cantidad * vi.costo_unitario), 0) AS costo
     FROM venta_items vi JOIN v ON v.id = vi.venta_id
@@ -77,7 +78,7 @@ WITH v AS (
     -- Cartera pendiente REAL a la fecha de corte (stock): fiados creados hasta el corte
     -- menos los pagos recibidos hasta el corte, sin importar cuándo se generó cada fiado.
     SELECT (SELECT COALESCE(SUM(total), 0) FROM ventas
-            WHERE local_id = %(local)s AND medio_pago = 'fiado' AND creado_en < %(fin)s)
+            WHERE local_id = %(local)s AND medio_pago = 'fiado' AND NOT anulada AND creado_en < %(fin)s)
          - (SELECT COALESCE(SUM(monto), 0) FROM pagos_fiado
             WHERE local_id = %(local)s AND creado_en < %(fin)s) AS saldo
 )
@@ -100,7 +101,7 @@ SELECT a.id, a.nombre,
 FROM venta_items vi
 JOIN ventas v   ON v.local_id = vi.local_id AND v.id = vi.venta_id
 JOIN almuerzos a ON a.local_id = vi.local_id AND a.id = vi.almuerzo_id
-WHERE vi.local_id = %(local)s AND v.creado_en >= %(ini)s AND v.creado_en < %(fin)s
+WHERE vi.local_id = %(local)s AND v.creado_en >= %(ini)s AND v.creado_en < %(fin)s AND NOT v.anulada
 GROUP BY a.id, a.nombre
 """
 

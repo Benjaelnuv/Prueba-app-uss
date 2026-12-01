@@ -235,4 +235,25 @@ class IntegracionBackendTest {
         assertTrue(csv.lines().any { it.contains(folio) && it.contains("factura") && it.contains("12345678-5") }, "la factura debe aparecer en el CSV")
         assertTrue(csv.lineSequence().first().endsWith("tipo_documento,folio_documento,rut_cliente,neto,iva"))
     }
+
+    @Test
+    fun anulacionDeVentaContraElBackendReal() = runBlocking<Unit> {
+        assumeTrue("Backend no disponible en $base (omitido)", backendDisponible())
+        val (cliente, almacen, cola) = montar()
+        val app = TiendaApp(cliente, almacen, almacen, cola)
+        app.iniciarSesion("dueno@elcruce.demo", "demo-clave-2025")
+        val plato = app.almuerzos().first { it.porciones > 0 }
+
+        val uuid = app.registrarVenta(mapOf(plato.id to 1), "efectivo", "Anulación integración")
+        assertTrue(app.enviarYResumir(uuid) is com.tienda.shared.ResultadoAccion.Sincronizada)
+        val venta = app.ventas().first { it.clienteNombre == "Anulación integración" }
+        assertEquals(false, venta.anulada)
+
+        val primera = app.anularVenta(venta.id, "Venta de prueba de integración")
+        assertTrue(primera is com.tienda.shared.ResultadoAccion.Sincronizada && !primera.texto.contains("Ya estaba"), primera.toString())
+        val segunda = app.anularVenta(venta.id, "Venta de prueba de integración")
+        assertTrue(segunda.texto.contains("Ya estaba anulada"), segunda.toString())
+        val marcada = app.ventas().first { it.id == venta.id }
+        assertTrue(marcada.anulada && marcada.motivoAnulacion == "Venta de prueba de integración")
+    }
 }

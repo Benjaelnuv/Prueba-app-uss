@@ -281,3 +281,81 @@ fun PantallaEquipo(app: TiendaApp) {
         if (ocupado) CircularProgressIndicator()
     }
 }
+
+// ------------------------------------------------------------------ VENTAS (dueño): historial y anulación
+
+@Composable
+fun PantallaVentas(app: TiendaApp) {
+    val scope = rememberCoroutineScope()
+    var ventas by remember { mutableStateOf<List<com.tienda.shared.red.VentaResumen>>(emptyList()) }
+    var cargando by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var aviso by remember { mutableStateOf<ResultadoAccion?>(null) }
+    var aAnular by remember { mutableStateOf<com.tienda.shared.red.VentaResumen?>(null) }
+    var motivo by remember { mutableStateOf("") }
+    var recarga by remember { mutableStateOf(0) }
+
+    LaunchedEffect(recarga) {
+        try { ventas = app.ventas(); error = null } catch (e: Exception) { error = mensajeAmigable(e) }
+        cargando = false
+    }
+
+    Column(Modifier.fillMaxSize().padding(12.dp)) {
+        Text("Ventas", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text("Anule una venta equivocada. No se borra: queda registrada como anulada.", fontSize = 13.sp, color = Gris)
+        AvisoAccion(aviso)
+        ErrorLinea(error)
+        when {
+            cargando -> CircularProgressIndicator()
+            ventas.isEmpty() -> EstadoVacio("Aún no hay ventas", "Las ventas registradas aparecerán aquí.")
+            else -> LazyColumn(Modifier.weight(1f)) {
+                items(ventas) { v ->
+                    Card(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("#${v.id} · ${Dinero.parse(v.total).formatoClp()} · ${v.medioPago}",
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (v.anulada) Gris else Grafito)
+                                Text(v.creadoEn.take(16).replace('T', ' ') + (if (v.clienteNombre.isNotBlank()) " · ${v.clienteNombre}" else ""),
+                                    fontSize = 12.sp, color = Gris)
+                                if (v.anulada) Text("ANULADA · ${v.motivoAnulacion ?: ""}", fontSize = 12.sp,
+                                    color = Terracota, fontWeight = FontWeight.SemiBold)
+                            }
+                            if (!v.anulada) OutlinedButton(onClick = { aAnular = v; motivo = "" }) { Text("Anular") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    aAnular?.let { venta ->
+        AlertDialog(
+            onDismissRequest = { aAnular = null },
+            title = { Text("Anular la venta #${venta.id}") },
+            text = {
+                Column {
+                    Text("Se devuelven los insumos al inventario y, si la venta es de hoy, los platos al menú. " +
+                        "No se puede anular si la caja del día ya está cerrada, si es un fiado con abonos, o si viene de un encargo.",
+                        fontSize = 13.sp)
+                    OutlinedTextField(motivo, { motivo = it }, label = { Text("Motivo (obligatorio)") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = motivo.trim().length >= 5,
+                    onClick = {
+                        val v = venta
+                        aAnular = null
+                        scope.launch {
+                            aviso = app.anularVenta(v.id, motivo)
+                            recarga++
+                        }
+                    },
+                ) { Text("Anular venta") }
+            },
+            dismissButton = { TextButton(onClick = { aAnular = null }) { Text("Cancelar") } },
+        )
+    }
+}

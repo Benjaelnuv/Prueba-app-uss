@@ -6,6 +6,8 @@ import com.tienda.shared.dominio.Dinero
 import com.tienda.shared.dominio.Documento
 import com.tienda.shared.dominio.TipoDocumento
 import com.tienda.shared.red.VendedorResumen
+import com.tienda.shared.red.VentaResumen
+import com.tienda.shared.red.AnulacionDto
 import com.tienda.shared.dominio.Milesimas
 import com.tienda.shared.dominio.ResumenFinanciero
 import com.tienda.shared.dominio.aModelo
@@ -270,6 +272,30 @@ class TiendaApp(
     suspend fun insumos(): List<InsumoDetalle> = cliente.insumos()
     suspend fun receta(almuerzoId: Long): List<RecetaLinea> = cliente.receta(almuerzoId)
     suspend fun costos(): List<CostoAlmuerzo> = cliente.costos()
+
+    suspend fun ventas(): List<VentaResumen> = cliente.ventas()
+
+    /**
+     * Anula una venta por error (solo dueño). En línea: validar fiados y cajas cerradas exige el servidor.
+     * Repetirla es seguro: el servidor no vuelve a restaurar stock.
+     */
+    suspend fun anularVenta(ventaId: Long, motivo: String): ResultadoAccion {
+        val texto = motivo.trim()
+        require(texto.length >= 5) { "El motivo debe tener al menos 5 caracteres" }
+        val cuerpo = json.encodeToString(AnulacionDto(texto))
+        return when (val r = cliente.enviar("POST", "/api/ventas/$ventaId/anular", cuerpo)) {
+            RespuestaCruda.SinConexion -> ResultadoAccion.Rechazada("Sin conexión: la venta no se anuló. Intente con señal.")
+            is RespuestaCruda.Recibida -> when (r.codigo) {
+                200 -> if (r.cuerpo.contains("\"duplicada\":true"))
+                           ResultadoAccion.Sincronizada("Ya estaba anulada: el stock no se restauró otra vez")
+                       else ResultadoAccion.Sincronizada("Venta anulada: el stock volvió al inventario")
+                409 -> ResultadoAccion.Conflicto(cliente.detalleDe(r.cuerpo))
+                403 -> ResultadoAccion.Rechazada("Solo el dueño puede anular ventas")
+                404 -> ResultadoAccion.Rechazada("La venta no existe en su local")
+                else -> ResultadoAccion.Rechazada("No se pudo anular (HTTP ${r.codigo})")
+            }
+        }
+    }
 
     /** Vendedores del local (solo dueño). En línea: el estado de acceso no se encola. */
     suspend fun vendedores(): List<VendedorResumen> = cliente.vendedores()

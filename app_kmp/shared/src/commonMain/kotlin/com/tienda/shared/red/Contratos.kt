@@ -260,3 +260,21 @@ data class VendedorResumen(
 
 @Serializable
 data class EstadoVendedorDto(val activo: Boolean)
+
+@Serializable
+data class VentaResumen(
+    val id: Long,
+    @SerialName("client_uuid") val clientUuid: String,
+    @SerialName("medio_pago") val medioPago: String,
+    @SerialName("estado_pago") val estadoPago: String,
+    @SerialName("cliente_nombre") val clienteNombre: String = "",
+    val total: String,
+    @SerialName("creado_en") val creadoEn: String,
+    val anulada: Boolean = false,
+    @SerialName("motivo_anulacion") val motivoAnulacion: String? = null,
+    @SerialName("tipo_documento") val tipoDocumento: String = "interno",
+    @SerialName("folio_documento") val folioDocumento: String? = null,
+)
+
+@Serializable
+data class AnulacionDto(val motivo: String)

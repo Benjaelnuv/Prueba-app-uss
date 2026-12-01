@@ -88,6 +88,10 @@ class ClienteTienda(
         }
     }
 
+    /** Historial de ventas del local (solo dueño), más recientes primero. Incluye las anuladas. */
+    suspend fun ventas(): List<VentaResumen> =
+        solicitar("GET", "/api/ventas", null, kotlinx.serialization.builtins.ListSerializer(VentaResumen.serializer()))
+
     suspend fun vendedores(): List<VendedorResumen> =
         solicitar("GET", "/api/usuarios", null, kotlinx.serialization.builtins.ListSerializer(VendedorResumen.serializer()))
 

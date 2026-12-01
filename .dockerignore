@@ -1,0 +1,19 @@
+# Nada de esto entra a la imagen de la API
+.git
+.github
+.venv
+**/__pycache__
+.pytest_cache
+.env
+*.env
+keystore.properties
+*.jks
+*.keystore
+*.db
+*.apk
+tests/
+scripts/
+app_kmp/
+app_tienda/
+docker-compose.yml
+docker/initdb/

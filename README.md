@@ -188,6 +188,28 @@ Entre con su correo. Puede **vender**, **registrar encargos**, **entregar o canc
 **registrar mermas y salidas**, **cobrar fiados** y **ver el menú del día** (también el texto de WhatsApp).
 No ve costos, ganancias ni la caja, y no puede cargar entradas de mercadería.
 
+## 7b. Anular una venta por error
+
+Desde **Ventas** (solo dueño) puede anular una venta con un motivo de al menos 5 caracteres.
+- La venta **no se borra**: queda marcada como anulada, con motivo, fecha y quién la anuló.
+- Los insumos vuelven al stock. Las porciones del menú vuelven **solo si la venta es de hoy** (así no se inflan los cupos de hoy por corregir un día anterior).
+- Se rechaza (409) si la caja de ese día ya está cerrada, si es un fiado con abonos registrados, o si viene de un encargo.
+- Una venta anulada no cuenta en métricas, CSV, cartera ni cierres. Anular dos veces no devuelve stock dos veces.
+
+## 7c. Despliegue con Docker y Render
+
+- `Dockerfile`: imagen `python:3.11-slim`, usuario no root, sin dependencias de desarrollo, con healthcheck sobre `/health`.
+  Al arrancar aplica las migraciones (idempotentes) y luego levanta uvicorn en el `PORT` que indique la plataforma.
+- `render.yaml`: blueprint de Render. Los secretos no tienen valor en el archivo: `DATABASE_URL` y `JWT_SECRETS_ANTERIORES`
+  se cargan en el panel, y `JWT_SECRET` lo genera Render.
+
+```bash
+docker build -t mi-tienda-api .
+docker run --rm -p 8000:8000 -e DATABASE_URL=... -e JWT_SECRET=... -e ENTORNO=produccion mi-tienda-api
+```
+
+Sin Docker a mano, el mismo arranque se prueba con `sh docker/arranque.sh` (con el venv activo).
+
 ## 8. Registro tributario liviano (Etapa 1, sin integración con el SII)
 
 Cada venta es un **comprobante interno** por defecto. Puede marcarla como **boleta** (folio opcional) o **factura**
@@ -229,13 +251,13 @@ una integración certificada (Etapa 2, pendiente).
 | 2 | Operación rural, métricas por calendario, caja, CSV, seed, idempotencia estricta | Completa |
 | 3 | App KMP offline-first, sesión segura, reconexión inmediata | Completa |
 | 4 | Aislamiento del outbox por sesión, paridad de pantallas, venta rápida, CI y documentación | Completa |
-| 5 | Gestión de vendedores, endurecimiento (429, rotación de JWT, DPAPI, firma), registro tributario liviano | En revisión |
-| 6 | Despliegue real en DBaaS, validación visual, retiro de Flutter | Pendiente |
+| 5 | Gestión de vendedores, endurecimiento (429, rotación de JWT, DPAPI, firma), registro tributario liviano | Completa |
+| 6 | Anulación de ventas, despliegue Docker/Render, validación visual en equipos reales | En curso |
+| 7 | Despliegue real en DBaaS con HTTPS y respaldos, retiro de la app Flutter | Pendiente |
 
 **Retiro de la app Flutter (`app_tienda/`).** Es la versión anterior. Se archivará cuando la app Kotlin
 esté validada visualmente en Android y escritorio. No se usa para producción.
 
 ## 10. Licencia y créditos
 
-Proyecto académico del taller de Ingeniería de Software (Universidad San Sebastián). Uso del código sujeto a
-acuerdo con el equipo responsable.
+Proyecto personal de **Benjamín Bustos**.
