@@ -2,3 +2,7 @@
 *.apk
 __pycache__/
 .env
+
+.venv/
+.env
+.pytest_cache/
