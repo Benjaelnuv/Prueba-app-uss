@@ -98,6 +98,7 @@ private fun PantallaLogin(crear: (String) -> TiendaApp, prefill: Prefill, alEntr
         Text("Ventas rurales, incluso sin internet", color = Gris)
         Spacer(Modifier.size(16.dp))
         OutlinedTextField(url, { url = it }, label = { Text("Servidor") }, modifier = Modifier.fillMaxWidth(),
+            supportingText = { Text("En el celular use la IP de su PC, ej. http://192.168.1.20:8000") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), singleLine = true)
         OutlinedTextField(email, { email = it }, label = { Text("Correo") }, modifier = Modifier.fillMaxWidth(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true)
