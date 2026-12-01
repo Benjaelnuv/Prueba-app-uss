@@ -36,7 +36,7 @@ LOCALES = [
         "insumos": {  # nombre: (unidad, costo base, stock mínimo, reserva final)
             "Pollo": ("kg", 3500, 4, 6), "Vacuno": ("kg", 6900, 3, 4), "Arroz": ("kg", 1200, 5, 9),
             "Aceite": ("L", 2500, 2, 3), "Cebolla": ("kg", 900, 3, 4), "Papa": ("kg", 700, 5, 8),
-            "Choclo": ("unidad", 800, 6, 2), "Porotos": ("kg", 2200, 3, 2), "Longaniza": ("kg", 5200, 2, 1),
+            "Choclo": ("unidad", 800, 6, 30), "Porotos": ("kg", 2200, 3, 2), "Longaniza": ("kg", 5200, 2, 1),
             "Lentejas": ("kg", 1800, 2, 3), "Carne picada": ("kg", 6200, 3, 1),
         },
         "almuerzos": {  # nombre: (precio base, descripción, receta por porción, peso de venta)

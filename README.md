@@ -117,8 +117,12 @@ El backend no tiene estado propio: todo está en PostgreSQL. Pasos:
    JWT_MINUTOS=60
    POOL_MIN=1
    POOL_MAX=5
-   ENTORNO=produccion          # bloquea el seed de datos demo
+   ENTORNO=produccion          # activa validaciones estrictas, oculta /docs y bloquea el seed demo
+   CONFIAR_PROXY=1             # solo detrás de un proxy HTTPS de confianza (lee X-Forwarded-*)
+   JWT_SECRETS_ANTERIORES=...  # opcional: claves previas para rotar sin cerrar sesiones abiertas
    ```
+   Al arrancar en `ENTORNO=produccion` la API se niega a iniciar si el `JWT_SECRET` es débil o de ejemplo,
+   si `DATABASE_URL` no usa `sslmode=require`, o si `JWT_MINUTOS` supera 480.
 3. **Migrar** (una vez por versión): `python -m app.migrador`. Es idempotente y no borra datos.
 4. **Arrancar la API:** `uvicorn app.main:crear_app --factory --host 0.0.0.0 --port $PORT`.
 5. **Crear el superadmin:** `python -m app.cli crear-superadmin correo@dominio.cl` (pide la clave en consola).
@@ -173,23 +177,49 @@ Requiere conexión. Entréguele la clave y pídale que la cambie en su primer in
 - *"Sesión expirada"*: ingrese de nuevo. Sus operaciones pendientes siguen guardadas.
 - *"N de otra sesión"*: hay operaciones de otra cuenta en este equipo. Se enviarán cuando esa persona ingrese.
 
+**Documento.** Por defecto cada venta es *interno* (no pida nada más). Si el cliente pide boleta o factura, toque
+el botón correspondiente, escriba el folio y, para factura, el RUT. **Copiar comprobante** deja el texto listo para WhatsApp.
+
+**Vendedores.** En *Equipo* ve a sus vendedores. **Desactivar** corta su acceso al instante; **Reactivar** se lo devuelve.
+
 ## 7. Manual del vendedor
 
 Entre con su correo. Puede **vender**, **registrar encargos**, **entregar o cancelar encargos**,
 **registrar mermas y salidas**, **cobrar fiados** y **ver el menú del día** (también el texto de WhatsApp).
 No ve costos, ganancias ni la caja, y no puede cargar entradas de mercadería.
 
-## 8. Seguridad y límites conocidos
+## 8. Registro tributario liviano (Etapa 1, sin integración con el SII)
+
+Cada venta es un **comprobante interno** por defecto. Puede marcarla como **boleta** (folio opcional) o **factura**
+(exige RUT válido). Las ventas sin estos campos siguen funcionando igual.
+
+- El RUT se valida con el módulo 11 y se guarda normalizado (`12345678-5`). Se acepta `K`.
+- Cada venta guarda neto e IVA (19 %) calculados en exacto a partir de su total (IVA incluido).
+- El CSV de ventas incluye `tipo_documento`, `folio_documento`, `rut_cliente`, `neto` e `iva`.
+- El comprobante interno trae siempre la leyenda: *"Comprobante interno — No válido como documento tributario SII"*.
+
+Esto **no** reemplaza la emisión de documentos electrónicos. Para emitir boletas o facturas ante el SII se necesita
+una integración certificada (Etapa 2, pendiente).
+
+## 8b. Seguridad y límites conocidos
 
 - Contraseñas con **Argon2**; tokens **JWT** con expiración; cada endpoint valida rol y estado del local.
 - Un local **suspendido** deja de operar de inmediato, incluso con un token vigente.
 - Las contraseñas de vendedores **no** se guardan en el equipo (el alta va en línea).
-- **Escritorio:** la sesión se guarda en un archivo solo legible por su usuario, no en el llavero del sistema
-  (DPAPI en Windows o Keychain en macOS). Está pendiente.
+- **Límite de intentos de login:** 5 fallos por correo en 15 minutos bloquean ese correo (429 con `Retry-After`);
+  50 fallos por IP también bloquean. Es **en memoria**: con varias instancias de la API hay que compartir el contador.
+- **Revocación inmediata:** cada llamada revisa en la base si el usuario y el local siguen activos. Desactivar un
+  vendedor corta su acceso en la siguiente llamada, aunque su token no haya vencido.
+- **Rotación de clave:** `JWT_SECRET` firma los tokens nuevos; `JWT_SECRETS_ANTERIORES` solo verifica los antiguos.
+- **Cabeceras:** `nosniff`, `X-Frame-Options: DENY`, `no-store` en `/api` y HSTS cuando la conexión es HTTPS.
+- **Escritorio Windows:** el token se cifra con **DPAPI**: solo ese usuario de Windows, en ese equipo, puede leerlo.
+  En Linux y macOS queda el respaldo de permisos de archivo (600). Keychain de macOS es pendiente.
 - **Tiempo real:** el bus de eventos es en memoria: funciona con **una** instancia de la API.
   Para varias instancias hay que cambiarlo por LISTEN/NOTIFY.
-- **Alta y baja de vendedores:** hoy la app solo crea vendedores. Listarlos y desactivarlos requiere endpoints nuevos.
-- **Firma de la APK de producción:** pendiente (hoy se genera la versión de depuración).
+- **Firma de la app:** el release se firma con un keystore que nunca va a git. Variables:
+  `TIENDA_KEYSTORE_FILE`, `TIENDA_KEYSTORE_PASSWORD`, `TIENDA_KEY_ALIAS`, `TIENDA_KEY_PASSWORD`
+  (o un archivo `keystore.properties` local). Sin ellas, el release sale sin firmar.
+- **Instalador Windows:** `./gradlew :app:packageMsi` genera el MSI. Se construye **en Windows** (jpackage necesita WiX).
 
 ## 9. Estado del proyecto
 
@@ -198,8 +228,9 @@ No ve costos, ganancias ni la caja, y no puede cargar entradas de mercadería.
 | 1 | Backend multitenant, migraciones, roles, aislamiento, pruebas | Completa |
 | 2 | Operación rural, métricas por calendario, caja, CSV, seed, idempotencia estricta | Completa |
 | 3 | App KMP offline-first, sesión segura, reconexión inmediata | Completa |
-| 4 | Aislamiento del outbox por sesión, paridad de pantallas, venta rápida, CI y documentación | En revisión |
-| 5 | Despliegue en DBaaS, APK firmada, instalador de Windows, endurecimiento | Pendiente |
+| 4 | Aislamiento del outbox por sesión, paridad de pantallas, venta rápida, CI y documentación | Completa |
+| 5 | Gestión de vendedores, endurecimiento (429, rotación de JWT, DPAPI, firma), registro tributario liviano | En revisión |
+| 6 | Despliegue real en DBaaS, validación visual, retiro de Flutter | Pendiente |
 
 **Retiro de la app Flutter (`app_tienda/`).** Es la versión anterior. Se archivará cuando la app Kotlin
 esté validada visualmente en Android y escritorio. No se usa para producción.

@@ -15,6 +15,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -51,7 +52,7 @@ class IntegracionBackendTest {
         app.iniciarSesion("dueno@elcruce.demo", "demo-clave-2025")
         val menu = app.almuerzos()
         assertTrue(menu.isNotEmpty(), "el seed debe tener almuerzos")
-        val plato = menu.first()
+        val plato = menu.first { it.porciones > 0 }
         assertTrue(plato.precio.centavos > 0)
 
         // 2. Venta offline-first: se encola y se sincroniza
@@ -186,5 +187,52 @@ class IntegracionBackendTest {
         // Alta de vendedor en línea (correo único por corrida)
         val alta = app.crearVendedor("vend-${nuevoClientUuid().take(8)}@elcruce.demo", "clave-muy-larga-1")
         assertTrue(alta is com.tienda.shared.ResultadoAccion.Sincronizada, alta.toString())
+    }
+
+    @Test
+    fun revocacionDeVendedorContraElBackendReal() = runBlocking<Unit> {
+        assumeTrue("Backend no disponible en $base (omitido)", backendDisponible())
+        val (cliente, almacen, cola) = montar()
+        val app = TiendaApp(cliente, almacen, almacen, cola)
+        app.iniciarSesion("dueno@elcruce.demo", "demo-clave-2025")
+
+        val correo = "rev-${nuevoClientUuid().take(8)}@elcruce.demo"
+        val clave = "clave-muy-larga-1"
+        assertTrue(app.crearVendedor(correo, clave) is com.tienda.shared.ResultadoAccion.Sincronizada)
+        val vendedor = app.vendedores().first { it.email == correo }
+
+        // Sesión del vendedor en otro equipo
+        val clienteVendedor = ClienteTienda(base, CIO.create())
+        clienteVendedor.login(correo, clave)
+        clienteVendedor.stock()                                    // acceso concedido
+
+        // El dueño lo desactiva: su token, todavía vigente, deja de servir de inmediato
+        assertTrue(app.cambiarAccesoVendedor(vendedor.id, activo = false) is com.tienda.shared.ResultadoAccion.Sincronizada)
+        val rechazo = assertFailsWith<com.tienda.shared.red.ErrorApi> { clienteVendedor.stock() }
+        assertEquals(403, rechazo.codigo)
+        assertFailsWith<com.tienda.shared.red.ErrorApi> { ClienteTienda(base, CIO.create()).login(correo, clave) }
+
+        // Reactivar devuelve el acceso
+        app.cambiarAccesoVendedor(vendedor.id, activo = true)
+        ClienteTienda(base, CIO.create()).login(correo, clave)
+    }
+
+    @Test
+    fun facturaConRutSeRegistraYAparceEnElCsvTributario() = runBlocking {
+        assumeTrue("Backend no disponible en $base (omitido)", backendDisponible())
+        val (cliente, almacen, cola) = montar()
+        val app = TiendaApp(cliente, almacen, almacen, cola)
+        app.iniciarSesion("dueno@elcruce.demo", "demo-clave-2025")
+        val plato = app.almuerzos().first { it.porciones > 0 }
+        val folio = "F-IT-${nuevoClientUuid().take(6)}"
+
+        val uuid = app.registrarVenta(mapOf(plato.id to 1), "transferencia", "Factura integración",
+            com.tienda.shared.dominio.Documento(com.tienda.shared.dominio.TipoDocumento.FACTURA, folio, "12.345.678-5"))
+        assertTrue(app.enviarYResumir(uuid) is com.tienda.shared.ResultadoAccion.Sincronizada)
+
+        val hoy = com.tienda.shared.sync.isoUtc(com.tienda.shared.sync.ahoraEpochMs()).substring(0, 10)
+        val csv = app.exportarCsv("ventas", hoy.substring(0, 8) + "01", hoy)
+        assertTrue(csv.lines().any { it.contains(folio) && it.contains("factura") && it.contains("12345678-5") }, "la factura debe aparecer en el CSV")
+        assertTrue(csv.lineSequence().first().endsWith("tipo_documento,folio_documento,rut_cliente,neto,iva"))
     }
 }

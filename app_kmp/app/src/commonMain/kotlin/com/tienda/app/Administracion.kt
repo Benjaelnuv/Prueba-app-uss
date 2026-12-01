@@ -1,6 +1,7 @@
 package com.tienda.app
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -220,11 +221,45 @@ fun PantallaEquipo(app: TiendaApp) {
     var clave by remember { mutableStateOf("") }
     var aviso by remember { mutableStateOf<ResultadoAccion?>(null) }
     var ocupado by remember { mutableStateOf(false) }
+    var vendedores by remember { mutableStateOf<List<com.tienda.shared.red.VendedorResumen>>(emptyList()) }
+    var cargando by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var recarga by remember { mutableStateOf(0) }
+    LaunchedEffect(recarga) {
+        try { vendedores = app.vendedores(); error = null } catch (e: Exception) { error = mensajeAmigable(e) }
+        cargando = false
+    }
 
     Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Equipo", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-        Text("Cree una cuenta para un vendedor de su local. El alta requiere conexión: la contraseña no se guarda en el equipo.",
-            fontSize = 13.sp, color = Gris)
+        ErrorLinea(error)
+        AvisoAccion(aviso)
+        when {
+            cargando -> CircularProgressIndicator()
+            vendedores.isEmpty() -> Text("Aún no tiene vendedores. Cree el primero abajo.", fontSize = 13.sp, color = Gris)
+            else -> LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 260.dp)) {
+                items(vendedores) { v ->
+                    Card(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(v.email, fontWeight = FontWeight.SemiBold)
+                                Text(if (v.activo) "Activo" else "Desactivado · sin acceso",
+                                    fontSize = 12.sp, color = if (v.activo) Verde else Terracota)
+                            }
+                            OutlinedButton(onClick = {
+                                scope.launch {
+                                    aviso = app.cambiarAccesoVendedor(v.id, activo = !v.activo)
+                                    recarga++
+                                }
+                            }) { Text(if (v.activo) "Desactivar" else "Reactivar") }
+                        }
+                    }
+                }
+            }
+        }
+        Text("Nuevo vendedor", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp))
+        Text("Requiere conexión: la contraseña no se guarda en el equipo. Desactivar corta el acceso al instante.",
+            fontSize = 12.sp, color = Gris)
         OutlinedTextField(email, { email = it }, label = { Text("Correo del vendedor") },
             modifier = Modifier.fillMaxWidth(), singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
@@ -235,7 +270,7 @@ fun PantallaEquipo(app: TiendaApp) {
                 ocupado = true
                 scope.launch {
                     aviso = app.crearVendedor(email.trim(), clave)
-                    if (aviso is ResultadoAccion.Sincronizada) { email = ""; clave = "" }
+                    if (aviso is ResultadoAccion.Sincronizada) { email = ""; clave = ""; recarga++ }
                     ocupado = false
                 }
             },

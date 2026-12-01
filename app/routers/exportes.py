@@ -60,7 +60,8 @@ async def exportar_ventas(request: Request, desde: date = Query(...), hasta: dat
             SELECT v.id,
                    to_char(v.creado_en AT TIME ZONE %(z)s, 'YYYY-MM-DD') AS fecha,
                    to_char(v.creado_en AT TIME ZONE %(z)s, 'HH24:MI') AS hora,
-                   v.medio_pago, v.estado_pago, v.cliente_nombre, v.total
+                   v.medio_pago, v.estado_pago, v.cliente_nombre, v.total,
+                   v.tipo_documento, v.folio_documento, v.rut_cliente, v.neto, v.iva
             FROM ventas v
             WHERE v.local_id = %(l)s
               AND v.creado_en >= %(d)s::date::timestamp AT TIME ZONE %(z)s
@@ -70,7 +71,8 @@ async def exportar_ventas(request: Request, desde: date = Query(...), hasta: dat
             {"l": p.local_id, "d": desde, "h": hasta, "z": zona},
         )
         filas = await cursor.fetchall()
-    cabeceras = ["id", "fecha", "hora", "medio_pago", "estado_pago", "cliente_nombre", "total"]
+    cabeceras = ["id", "fecha", "hora", "medio_pago", "estado_pago", "cliente_nombre", "total",
+                 "tipo_documento", "folio_documento", "rut_cliente", "neto", "iva"]
     return _respuesta(_csv(cabeceras, filas), f"ventas_{desde}_{hasta}.csv")
 
 

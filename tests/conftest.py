@@ -38,6 +38,13 @@ def client(base_de_datos):
         yield c
 
 
+@pytest.fixture(autouse=True)
+def limitador_limpio(client):
+    """Cada prueba empieza con el límite de intentos de login sin bloqueos."""
+    client.app.state.limitador.reiniciar()
+    yield
+
+
 @pytest.fixture(scope="session")
 def servidor_real(base_de_datos):
     """Servidor HTTP real (uvicorn en hilo aparte) para probar SSE y concurrencia."""

@@ -8,6 +8,7 @@ import java.nio.file.attribute.PosixFilePermissions
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class AlmacenSesionEscritorioTest {
@@ -33,5 +34,22 @@ class AlmacenSesionEscritorioTest {
         } else {
             assertTrue(archivo.canRead())
         }
+    }
+
+    @Test
+    fun enWindowsElTokenNoQuedaLegibleEnDisco() = runBlocking {
+        val almacen = AlmacenSesionEscritorio(File.createTempFile("sesion-dpapi", ".dat").apply { deleteOnExit() })
+        if (!almacen.usaDpapi) return@runBlocking   // solo aplica en Windows (DPAPI)
+        almacen.guardar(SesionGuardada("http://x", "a@b.cl", "token-secreto-123", "dueno", "L1", "U1", null))
+        assertFalse(almacen.contenidoEnDisco()!!.contains("token-secreto-123"))
+        assertEquals("token-secreto-123", almacen.leer()?.token)
+    }
+
+    @Test
+    fun enEsteSistemaLaSesionSigueLegibleSoloParaElUsuario() = runBlocking {
+        val almacen = AlmacenSesionEscritorio(File.createTempFile("sesion-linux", ".dat").apply { deleteOnExit() })
+        if (almacen.usaDpapi) return@runBlocking
+        almacen.guardar(SesionGuardada("http://x", "a@b.cl", "t", "dueno", "L1", "U1", null))
+        assertTrue(almacen.contenidoEnDisco()!!.contains("token=t"))
     }
 }

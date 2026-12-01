@@ -46,7 +46,9 @@ async def entregar(encargo_id: int, body: EntregaIn, request: Request, response:
                    p: Principal = Depends(operativos)):
     async with request.app.state.pool.connection() as conn:
         async with conn.transaction():
-            venta, creada = await entregar_encargo(conn, p.local_id, p.usuario_id, encargo_id, body.medio_pago)
+            documento = {"tipo_documento": body.tipo_documento, "folio_documento": body.folio_documento,
+                         "rut_cliente": body.rut_cliente}
+            venta, creada = await entregar_encargo(conn, p.local_id, p.usuario_id, encargo_id, body.medio_pago, documento)
     response.status_code = status.HTTP_200_OK
     if creada:
         request.app.state.bus.publicar(p.local_id, "encargo.actualizado",

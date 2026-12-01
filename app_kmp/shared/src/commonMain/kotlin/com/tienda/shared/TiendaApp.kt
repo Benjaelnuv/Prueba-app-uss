@@ -3,6 +3,9 @@ package com.tienda.shared
 import com.tienda.shared.dominio.Almuerzo
 import com.tienda.shared.dominio.DeudaFiado
 import com.tienda.shared.dominio.Dinero
+import com.tienda.shared.dominio.Documento
+import com.tienda.shared.dominio.TipoDocumento
+import com.tienda.shared.red.VendedorResumen
 import com.tienda.shared.dominio.Milesimas
 import com.tienda.shared.dominio.ResumenFinanciero
 import com.tienda.shared.dominio.aModelo
@@ -102,10 +105,23 @@ class TiendaApp(
     // ------------------------------------------------------------------ escrituras (cola)
 
     /** Venta offline-first: se guarda en la cola aunque no haya red. Devuelve el client_uuid. */
-    suspend fun registrarVenta(items: Map<Long, Int>, medioPago: String, cliente: String = ""): String {
+    suspend fun registrarVenta(
+        items: Map<Long, Int>,
+        medioPago: String,
+        cliente: String = "",
+        documento: Documento = Documento(),
+    ): String {
+        val doc = documento.validado()
         val uuid = nuevoClientUuid()
-        val cuerpo = json.encodeToString(VentaDto(uuid, medioPago, cliente,
-            items.map { (almuerzo, cantidad) -> ItemVentaDto(almuerzo, cantidad) }))
+        val cuerpo = json.encodeToString(VentaDto(
+            clientUuid = uuid,
+            medioPago = medioPago,
+            clienteNombre = cliente,
+            items = items.map { (almuerzo, cantidad) -> ItemVentaDto(almuerzo, cantidad) },
+            tipoDocumento = doc.tipo.codigo,
+            folioDocumento = doc.folio,
+            rutCliente = doc.rut,
+        ))
         cola.encolar("venta", uuid, "POST", "/api/ventas", cuerpo)
         return uuid
     }
@@ -223,6 +239,8 @@ class TiendaApp(
             op.estado == EstadoOperacion.RECHAZADA -> ResultadoAccion.Rechazada("Rechazada: ${op.mensaje ?: "datos inválidos"}")
             resumen.motivo == Motivo.SESION_EXPIRADA ->
                 ResultadoAccion.Pendiente("Sesión expirada: queda guardado en el equipo. Reingrese para enviarlo.")
+            resumen.motivo == Motivo.ACCESO_REVOCADO ->
+                ResultadoAccion.Pendiente("Acceso revocado: queda guardado en el equipo. Contacte al dueño.")
             else -> ResultadoAccion.Pendiente("Guardado en el equipo: se enviará al recuperar señal.")
         }
     }
@@ -252,6 +270,27 @@ class TiendaApp(
     suspend fun insumos(): List<InsumoDetalle> = cliente.insumos()
     suspend fun receta(almuerzoId: Long): List<RecetaLinea> = cliente.receta(almuerzoId)
     suspend fun costos(): List<CostoAlmuerzo> = cliente.costos()
+
+    /** Vendedores del local (solo dueño). En línea: el estado de acceso no se encola. */
+    suspend fun vendedores(): List<VendedorResumen> = cliente.vendedores()
+
+    /**
+     * Desactiva o reactiva un vendedor. En línea y sin cola: la revocación debe ser inmediata.
+     * Desactivar corta el acceso en el servidor al instante (su próxima llamada recibe 403).
+     */
+    suspend fun cambiarAccesoVendedor(usuarioId: String, activo: Boolean): ResultadoAccion {
+        val cuerpo = json.encodeToString(com.tienda.shared.red.EstadoVendedorDto(activo))
+        return when (val r = cliente.enviar("PATCH", "/api/usuarios/$usuarioId", cuerpo)) {
+            RespuestaCruda.SinConexion -> ResultadoAccion.Rechazada("Sin conexión: no se cambió el acceso. Intente con señal.")
+            is RespuestaCruda.Recibida -> when (r.codigo) {
+                200 -> if (activo) ResultadoAccion.Sincronizada("Vendedor reactivado: ahora puede ingresar")
+                       else ResultadoAccion.Sincronizada("Vendedor desactivado: su acceso quedó cortado")
+                404 -> ResultadoAccion.Rechazada("El vendedor ya no existe en su local")
+                403 -> ResultadoAccion.Rechazada("Solo el dueño puede cambiar accesos")
+                else -> ResultadoAccion.Rechazada("No se pudo cambiar el acceso (HTTP ${r.codigo})")
+            }
+        }
+    }
 
     /** Exporta ventas o movimientos del rango (fechas YYYY-MM-DD en el calendario del local). */
     suspend fun exportarCsv(tipo: String, desde: String, hasta: String): String = cliente.exportarCsv(tipo, desde, hasta)

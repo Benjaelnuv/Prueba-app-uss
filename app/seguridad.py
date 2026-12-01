@@ -1,7 +1,7 @@
-"""Contraseñas con Argon2 y tokens JWT (HS256) con expiración."""
+"""Contraseñas con Argon2 y tokens JWT (HS256) con expiración y rotación de clave."""
 import os
 import uuid
-from datetime import datetime, timedelta, UTC
+from datetime import UTC, datetime, timedelta
 
 import jwt
 from argon2 import PasswordHasher
@@ -11,8 +11,7 @@ ALGORITMO = "HS256"
 
 
 def _crear_hasher() -> PasswordHasher:
-    """Perfil Argon2 por entorno. 'produccion' usa los parámetros recomendados por defecto.
-    'pruebas' reduce el costo SOLO para que la suite corra rápido; nunca debe usarse en producción."""
+    """Perfil Argon2 por entorno. 'pruebas' reduce el costo SOLO para la suite (ARGON2_PERFIL=pruebas)."""
     if os.environ.get("ARGON2_PERFIL", "produccion") == "pruebas":
         return PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
     return PasswordHasher()
@@ -45,6 +44,13 @@ def crear_token(usuario_id: str, local_id: str | None, rol: str, secreto: str, m
     return jwt.encode(payload, secreto, algorithm=ALGORITMO)
 
 
-def leer_token(token: str, secreto: str) -> dict:
-    """Lanza jwt.PyJWTError si el token es inválido, alterado o expirado."""
-    return jwt.decode(token, secreto, algorithms=[ALGORITMO], options={"require": ["exp", "sub"]})
+def leer_token(token: str, secretos: str | list[str]) -> dict:
+    """Verifica con cualquiera de los secretos válidos (rotación). Lanza jwt.PyJWTError si ninguno sirve."""
+    lista = [secretos] if isinstance(secretos, str) else list(secretos)
+    ultimo_error: jwt.PyJWTError | None = None
+    for secreto in lista:
+        try:
+            return jwt.decode(token, secreto, algorithms=[ALGORITMO], options={"require": ["exp", "sub"]})
+        except jwt.PyJWTError as e:
+            ultimo_error = e
+    raise ultimo_error or jwt.InvalidTokenError("token inválido")

@@ -4,7 +4,7 @@ def test_health_verifica_base_de_datos(client):
     cuerpo = respuesta.json()
     assert cuerpo["status"] == "ok"
     assert cuerpo["base_de_datos"] == "ok"
-    assert cuerpo["migracion"] == 4
+    assert cuerpo["migracion"] == 5
 
 
 def test_documentacion_openapi_disponible(client):

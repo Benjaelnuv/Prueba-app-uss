@@ -18,7 +18,7 @@ import kotlinx.serialization.json.jsonPrimitive
 
 const val MENSAJE_DUPLICADA = "Ya estaba registrada en el servidor: no se duplicó"
 
-enum class Motivo { SIN_CONEXION, SESION_EXPIRADA, SERVIDOR_NO_DISPONIBLE, SIN_SESION }
+enum class Motivo { SIN_CONEXION, SESION_EXPIRADA, SERVIDOR_NO_DISPONIBLE, SIN_SESION, ACCESO_REVOCADO }
 
 /** Estado visible en la UI: "Sincronizado", "Pendiente (N)", "Sin conexión"... */
 data class EstadoSync(
@@ -34,6 +34,7 @@ data class EstadoSync(
                 motivo == Motivo.SIN_SESION -> "Sin sesión$otra"
                 motivo == Motivo.SIN_CONEXION -> "Sin conexión · pendientes: $pendientes$otra"
                 motivo == Motivo.SESION_EXPIRADA -> "Sesión expirada · inicie sesión"
+                motivo == Motivo.ACCESO_REVOCADO -> "Acceso revocado · contacte al dueño · pendientes: $pendientes"
                 motivo == Motivo.SERVIDOR_NO_DISPONIBLE -> "Servidor no disponible · pendientes: $pendientes$otra"
                 pendientes > 0 -> "Pendiente ($pendientes)$otra"
                 conflictos > 0 -> "Sincronizado · $conflictos con conflicto$otra"
@@ -118,6 +119,12 @@ class ColaSincronizacion(
                     r.codigo == 401 -> {
                         almacen.registrarIntento(op.id, "Sesión expirada: inicie sesión de nuevo")
                         motivo = Motivo.SESION_EXPIRADA
+                        break
+                    }
+                    r.codigo == 403 -> {
+                        // Acceso revocado (vendedor desactivado o local suspendido): se pausa, nada se borra
+                        almacen.registrarIntento(op.id, "Acceso revocado: contacte al dueño")
+                        motivo = Motivo.ACCESO_REVOCADO
                         break
                     }
                     r.codigo in setOf(408, 429) || r.codigo >= 500 -> {

@@ -33,6 +33,10 @@ data class VentaDto(
     @SerialName("medio_pago") val medioPago: String,
     @SerialName("cliente_nombre") val clienteNombre: String = "",
     val items: List<ItemVentaDto>,
+    // Valores por defecto: no se serializan (compatibilidad con ventas de la Fase 4)
+    @SerialName("tipo_documento") val tipoDocumento: String = "interno",
+    @SerialName("folio_documento") val folioDocumento: String? = null,
+    @SerialName("rut_cliente") val rutCliente: String? = null,
 )
 
 @Serializable
@@ -246,3 +250,13 @@ data class RecetaDto(val ingredientes: List<IngredienteDto>)
 
 @Serializable
 data class VendedorDto(val email: String, val password: String)
+
+@Serializable
+data class VendedorResumen(
+    val id: String,
+    val email: String,
+    val activo: Boolean,
+)
+
+@Serializable
+data class EstadoVendedorDto(val activo: Boolean)

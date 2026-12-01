@@ -130,6 +130,10 @@ private fun PantallaLogin(crear: (String) -> TiendaApp, prefill: Prefill, alEntr
 
 /** Mensajes legibles para el usuario (sin códigos técnicos). */
 fun mensajeAmigable(e: Exception): String = when {
+    e.message?.contains("HTTP 429") == true ->
+        "Demasiados intentos fallidos. Espere unos minutos antes de volver a intentar."
+    e.message?.contains("Usuario desactivado") == true ->
+        "Su acceso está desactivado. Contacte al dueño de su local."
     e.message?.contains("HTTP 401") == true || e.message?.contains("HTTP 403") == true ->
         "Correo o contraseña incorrectos, o el local está suspendido"
     e.message?.contains("Sin conexión") == true -> "No hay conexión con el servidor. Revise la dirección."

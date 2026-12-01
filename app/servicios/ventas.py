@@ -11,6 +11,7 @@ from fastapi import HTTPException
 
 from app.idempotencia import buscar_idempotente, hash_payload
 from app.servicios import stock
+from app.tributario import desglose_iva
 
 
 def _cantidades(items) -> dict[int, int]:
@@ -41,11 +42,16 @@ async def _catalogo(conn, local_id: str, almuerzo_ids: list[int]) -> dict[int, d
 async def registrar_venta(conn, local_id: str, vendedor_id: str, body):
     """Devuelve (fila, creada, alertas). creada=False si era un reintento idéntico."""
     cantidades = _cantidades(body.items)
-    huella = hash_payload({
+    contenido = {
         "medio_pago": body.medio_pago,
         "cliente_nombre": body.cliente_nombre,
         "items": _payload_items(cantidades),
-    })
+    }
+    # Compatibilidad: los campos tributarios solo entran en la huella si no son los por defecto.
+    # Así un reintento de una venta anterior a la Fase 5 no se confunde con un conflicto 409.
+    if body.campos_tributarios_no_default():
+        contenido["tributario"] = [body.tipo_documento, body.folio_documento, body.rut_cliente]
+    huella = hash_payload(contenido)
     existente = await buscar_idempotente(conn, "ventas", local_id, body.client_uuid, huella)
     if existente:
         return existente, False, []
@@ -53,17 +59,20 @@ async def registrar_venta(conn, local_id: str, vendedor_id: str, body):
     catalogo = await _catalogo(conn, local_id, sorted(cantidades))
     total = sum(catalogo[a]["precio"] * c for a, c in cantidades.items())
     estado_pago = "pendiente" if body.medio_pago == "fiado" else "pagado"
+    neto, iva = desglose_iva(total)
 
     cursor = await conn.execute(
         """
         INSERT INTO ventas (local_id, client_uuid, vendedor_id, medio_pago, estado_pago,
-                            cliente_nombre, total, payload_hash)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                            cliente_nombre, total, payload_hash,
+                            tipo_documento, folio_documento, rut_cliente, neto, iva)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (local_id, client_uuid) DO NOTHING
         RETURNING id, total, medio_pago, creado_en
         """,
         (local_id, body.client_uuid, vendedor_id, body.medio_pago, estado_pago,
-         body.cliente_nombre, total, huella),
+         body.cliente_nombre, total, huella, body.tipo_documento, body.folio_documento,
+         body.rut_cliente, neto, iva),
     )
     fila = await cursor.fetchone()
     if fila is None:  # reintento concurrente: se compara contra el original
@@ -136,7 +145,8 @@ async def _bloquear_encargo(conn, local_id: str, encargo_id: int):
     return fila
 
 
-async def entregar_encargo(conn, local_id: str, vendedor_id: str, encargo_id: int, medio_pago: str):
+async def entregar_encargo(conn, local_id: str, vendedor_id: str, encargo_id: int, medio_pago: str,
+                           documento: dict | None = None):
     """Convierte el encargo en venta. Devuelve (venta, creada).
 
     Idempotente por estado: si ya fue entregado, devuelve la venta original (creada=False)
@@ -159,13 +169,17 @@ async def entregar_encargo(conn, local_id: str, vendedor_id: str, encargo_id: in
     items = await cursor.fetchall()
     total = sum(i["precio_unitario"] * i["cantidad"] for i in items)
     estado_pago = "pendiente" if medio_pago == "fiado" else "pagado"
+    doc = documento or {}
+    neto, iva = desglose_iva(total)
     cursor = await conn.execute(
         """
-        INSERT INTO ventas (local_id, client_uuid, vendedor_id, medio_pago, estado_pago, cliente_nombre, total)
-        VALUES (%s, gen_random_uuid(), %s, %s, %s, %s, %s)
+        INSERT INTO ventas (local_id, client_uuid, vendedor_id, medio_pago, estado_pago, cliente_nombre, total,
+                            tipo_documento, folio_documento, rut_cliente, neto, iva)
+        VALUES (%s, gen_random_uuid(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         RETURNING id, total, medio_pago, creado_en
         """,
-        (local_id, vendedor_id, medio_pago, estado_pago, encargo["cliente_nombre"], total),
+        (local_id, vendedor_id, medio_pago, estado_pago, encargo["cliente_nombre"], total,
+         doc.get("tipo_documento", "interno"), doc.get("folio_documento"), doc.get("rut_cliente"), neto, iva),
     )
     venta = await cursor.fetchone()
     for i in items:

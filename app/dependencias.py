@@ -36,7 +36,7 @@ async def principal_actual(
     if credenciales is None:
         raise no_autorizado
     try:
-        datos = leer_token(credenciales.credentials, request.app.state.config.jwt_secret)
+        datos = leer_token(credenciales.credentials, request.app.state.config.secretos_validos())
         usuario_id = str(uuid.UUID(datos["sub"]))
     except (jwt.PyJWTError, ValueError, KeyError):
         raise no_autorizado

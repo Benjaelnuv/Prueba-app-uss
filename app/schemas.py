@@ -5,7 +5,7 @@ from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 ESTRICTO = ConfigDict(extra="forbid", str_strip_whitespace=True)
 RolOperativo = Literal["dueno", "vendedor"]
@@ -72,12 +72,43 @@ class ItemVentaIn(BaseModel):
     cantidad: int = Field(gt=0, le=50)
 
 
+TipoDocumento = Literal["interno", "boleta", "factura"]
+
+
+def _validar_documento(tipo: str, folio: str | None, rut: str | None) -> tuple[str | None, str | None]:
+    """Valida y normaliza el RUT. Factura exige RUT válido; en los demás tipos, si viene, debe ser válido."""
+    from app.rut import normalizar_rut
+    rut_normalizado = None
+    if rut is not None and rut.strip():
+        try:
+            rut_normalizado = normalizar_rut(rut)
+        except ValueError as e:
+            raise ValueError(str(e))
+    if tipo == "factura" and rut_normalizado is None:
+        raise ValueError("Para factura se requiere el RUT del cliente")
+    folio_limpio = folio.strip() if folio and folio.strip() else None
+    return folio_limpio, rut_normalizado
+
+
 class VentaIn(BaseModel):
     model_config = ESTRICTO
     client_uuid: UUID
     medio_pago: MedioPago
     cliente_nombre: str = Field(default="", max_length=120)
     items: list[ItemVentaIn] = Field(min_length=1, max_length=50)
+    tipo_documento: TipoDocumento = "interno"
+    folio_documento: str | None = Field(default=None, max_length=20)
+    rut_cliente: str | None = Field(default=None, max_length=12)
+
+    @model_validator(mode="after")
+    def documento_valido(self):
+        folio, rut = _validar_documento(self.tipo_documento, self.folio_documento, self.rut_cliente)
+        self.folio_documento = folio
+        self.rut_cliente = rut
+        return self
+
+    def campos_tributarios_no_default(self) -> bool:
+        return self.tipo_documento != "interno" or self.folio_documento is not None or self.rut_cliente is not None
 
 
 class EventoVenta(BaseModel):
@@ -108,6 +139,16 @@ class EncargoIn(BaseModel):
 class EntregaIn(BaseModel):
     model_config = ESTRICTO
     medio_pago: MedioPago
+    tipo_documento: TipoDocumento = "interno"
+    folio_documento: str | None = Field(default=None, max_length=20)
+    rut_cliente: str | None = Field(default=None, max_length=12)
+
+    @model_validator(mode="after")
+    def documento_valido(self):
+        folio, rut = _validar_documento(self.tipo_documento, self.folio_documento, self.rut_cliente)
+        self.folio_documento = folio
+        self.rut_cliente = rut
+        return self
 
 
 class PagoFiadoIn(BaseModel):

@@ -1,0 +1,3 @@
+-- v2 -> v3: se descartan las operaciones huérfanas de la Fase 3 (sin local ni usuario asociado).
+-- No hay clientes en producción: nunca tuvieron sesión a la que pertenecer y no se envían.
+DELETE FROM operacion WHERE local_id = '';

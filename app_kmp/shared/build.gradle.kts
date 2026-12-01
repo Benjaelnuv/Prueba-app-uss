@@ -32,6 +32,7 @@ kotlin {
         jvmMain.dependencies {
             implementation(libs.sqldelight.sqlite.driver)
             implementation(libs.ktor.client.cio)
+            implementation(libs.jna.platform)   // DPAPI en Windows (Crypt32Util)
         }
         androidMain.dependencies {
             implementation(libs.sqldelight.android.driver)

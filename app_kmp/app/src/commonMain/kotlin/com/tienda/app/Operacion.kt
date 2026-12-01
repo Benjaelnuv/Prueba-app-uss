@@ -46,6 +46,15 @@ import com.tienda.shared.dominio.Almuerzo
 import com.tienda.shared.dominio.DeudaFiado
 import com.tienda.shared.dominio.Dinero
 import com.tienda.shared.dominio.Milesimas
+import com.tienda.shared.dominio.Documento
+import com.tienda.shared.dominio.LineaComprobante
+import com.tienda.shared.dominio.TipoDocumento
+import com.tienda.shared.dominio.generarComprobante
+import com.tienda.shared.sync.ahoraEpochMs
+import com.tienda.shared.sync.desplazamientoLocalMinutos
+import com.tienda.shared.sync.fechaHoraLocal
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import com.tienda.shared.red.EncargoResumen
 import com.tienda.shared.red.StockDto
 import com.tienda.shared.sync.OperacionOutbox
@@ -56,6 +65,7 @@ import kotlinx.coroutines.launch
 // ------------------------------------------------------------------ VENTA RÁPIDA (hora punta)
 
 private val MEDIOS = listOf("efectivo", "tarjeta", "transferencia", "fiado")
+private val TIPOS = TipoDocumento.entries
 
 /**
  * Venta rápida: toque el plato para sumarlo, "Cobrar" en un toque (efectivo por defecto).
@@ -70,6 +80,13 @@ fun PantallaVenta(app: TiendaApp) {
     var medio by remember { mutableStateOf("efectivo") }
     var aviso by remember { mutableStateOf<ResultadoAccion?>(null) }
     var enviando by remember { mutableStateOf(false) }
+    // Documento: "interno" por defecto (cero toques extra). Boleta o factura son opcionales.
+    var tipoDoc by remember { mutableStateOf(TipoDocumento.INTERNO) }
+    var folio by remember { mutableStateOf("") }
+    var rut by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var comprobante by remember { mutableStateOf<String?>(null) }
+    val portapapeles = LocalClipboardManager.current
 
     LaunchedEffect(Unit) {
         menu = try { app.almuerzos() } catch (_: Exception) { app.menuLocal() }
@@ -147,21 +164,71 @@ fun PantallaVenta(app: TiendaApp) {
                     }
                 }
             }
+            // Documento discreto: una fila de chips y, solo si hace falta, folio y RUT.
+            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("Doc:", fontSize = 12.sp, color = Gris)
+                TIPOS.forEach { t ->
+                    if (t == tipoDoc) Button(onClick = { tipoDoc = t; error = null }, modifier = Modifier.height(36.dp)) {
+                        Text(t.etiqueta, fontSize = 12.sp)
+                    } else OutlinedButton(onClick = { tipoDoc = t; error = null }, modifier = Modifier.height(36.dp)) {
+                        Text(t.etiqueta, fontSize = 12.sp)
+                    }
+                }
+            }
+            if (tipoDoc != TipoDocumento.INTERNO) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(folio, { folio = it }, label = { Text("Folio (opcional)") },
+                        singleLine = true, modifier = Modifier.weight(1f))
+                    if (tipoDoc == TipoDocumento.FACTURA) {
+                        OutlinedTextField(rut, { rut = it }, label = { Text("RUT del cliente") }, singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            supportingText = {
+                                if (rut.isNotBlank()) Text(if (com.tienda.shared.dominio.Rut.esValido(rut)) "RUT válido ✔" else "RUT inválido")
+                            })
+                    }
+                }
+            }
+            ErrorLinea(error)
             AvisoAccion(aviso)
+            comprobante?.let { texto ->
+                Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Column(Modifier.padding(8.dp)) {
+                        Text("Comprobante", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text(texto, fontSize = 11.sp, maxLines = 4)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { portapapeles.setText(AnnotatedString(texto)) }) { Text("Copiar comprobante") }
+                            TextButton(onClick = { comprobante = null }) { Text("Cerrar") }
+                        }
+                    }
+                }
+            }
             Button(
                 onClick = {
                     val items = cantidades.filterValues { it > 0 }
+                    val documento = Documento(tipoDoc, folio.ifBlank { null }, rut.ifBlank { null })
+                    val lineas = menu.filter { (cantidades[it.id] ?: 0) > 0 }.map {
+                        LineaComprobante(it.nombre, cantidades[it.id] ?: 0, it.precio)
+                    }
                     enviando = true
+                    error = null
                     scope.launch {
-                        val uuid = app.registrarVenta(items, medio)
-                        val r = app.enviarYResumir(uuid)
-                        aviso = r
-                        if (!r.esReintentable()) {
-                            cantidades = emptyMap()
-                            // refresca cupos del menú cacheado
-                            menu = try { app.almuerzos() } catch (_: Exception) { menu }
+                        try {
+                            val uuid = app.registrarVenta(items, medio, "", documento)
+                            val r = app.enviarYResumir(uuid)
+                            aviso = r
+                            if (!r.esReintentable()) {
+                                comprobante = generarComprobante("Mi Tienda",
+                                    fechaHoraLocal(ahoraEpochMs(), desplazamientoLocalMinutos()), lineas, medio, documento.validado())
+                                cantidades = emptyMap()
+                                folio = ""; rut = ""; tipoDoc = TipoDocumento.INTERNO
+                                menu = try { app.almuerzos() } catch (_: Exception) { menu }
+                            }
+                        } catch (e: IllegalArgumentException) {
+                            error = e.message
+                        } finally {
+                            enviando = false
                         }
-                        enviando = false
                     }
                 },
                 enabled = unidades > 0 && !enviando,

@@ -88,6 +88,9 @@ class ClienteTienda(
         }
     }
 
+    suspend fun vendedores(): List<VendedorResumen> =
+        solicitar("GET", "/api/usuarios", null, kotlinx.serialization.builtins.ListSerializer(VendedorResumen.serializer()))
+
     suspend fun stock(): List<StockDto> =
         solicitar("GET", "/api/stock", null, kotlinx.serialization.builtins.ListSerializer(StockDto.serializer()))
 

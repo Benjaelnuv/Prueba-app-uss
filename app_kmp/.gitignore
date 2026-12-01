@@ -4,3 +4,7 @@ build/
 local.properties
 *.apk
 *.aab
+# Firma: nunca versionar claves ni keystores
+keystore.properties
+*.jks
+*.keystore

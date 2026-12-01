@@ -3,6 +3,9 @@ package com.tienda.shared.sync
 /** Milisegundos desde epoch. Implementado por plataforma. */
 expect fun ahoraEpochMs(): Long
 
+/** Desplazamiento de la zona horaria del equipo respecto de UTC, en minutos (p. ej. -180 en Chile). */
+expect fun desplazamientoLocalMinutos(): Int
+
 /**
  * Instante ISO-8601 en UTC con sufijo Z, p. ej. "2026-12-01T14:30:00Z".
  * Implementación pura (sin java.time) para que sea común a todas las plataformas.
@@ -17,6 +20,17 @@ fun isoUtc(epochMs: Long): String {
     val seg = segundosDelDia % 60
     fun dos(v: Long) = v.toString().padStart(2, '0')
     return "$anio-${dos(mes)}-${dos(dia)}T${dos(hora)}:${dos(minuto)}:${dos(seg)}Z"
+}
+
+/** Fecha y hora en la zona del equipo, "dd/mm/aaaa hh:mm", para comprobantes. */
+fun fechaHoraLocal(epochMs: Long, desplazamientoMin: Int): String {
+    val local = epochMs + desplazamientoMin * 60_000L
+    val segundos = Math.floorDiv(local, 1000L)
+    val dias = Math.floorDiv(segundos, 86_400L)
+    val delDia = Math.floorMod(segundos, 86_400L)
+    val (anio, mes, dia) = fechaDesdeDiasDesdeEpoch(dias)
+    fun dos(v: Long) = v.toString().padStart(2, '0')
+    return "${dos(dia)}/${dos(mes)}/$anio ${dos(delDia / 3600)}:${dos((delDia % 3600) / 60)}"
 }
 
 /** Algoritmo de Howard Hinnant (civil_from_days). */
