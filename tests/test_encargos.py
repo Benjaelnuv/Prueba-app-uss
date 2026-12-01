@@ -26,7 +26,11 @@ def test_encargo_reserva_porciones_e_insumos_y_al_cancelar_los_devuelve(client, 
     assert cancelado.status_code == 200
     assert sql("SELECT porciones_disponibles FROM almuerzos WHERE id = %s", (plato,))[0]["porciones_disponibles"] == 5
     assert float(sql("SELECT stock FROM insumos WHERE id = %s", (arroz,))[0]["stock"]) == 20
-    assert client.post(f"/api/encargos/{r.json()['id']}/cancelar", headers=auth(t["a_vendedor"])).status_code == 409
+    # Repetir la misma cancelación no devuelve stock dos veces
+    repetido = client.post(f"/api/encargos/{r.json()['id']}/cancelar", headers=auth(t["a_vendedor"]))
+    assert repetido.status_code == 200 and repetido.json()["duplicada"] is True
+    assert sql("SELECT porciones_disponibles FROM almuerzos WHERE id = %s", (plato,))[0]["porciones_disponibles"] == 5
+    assert float(sql("SELECT stock FROM insumos WHERE id = %s", (arroz,))[0]["stock"]) == 20
 
 
 def test_encargo_sin_cupo_da_409(client, escenario):
@@ -48,9 +52,13 @@ def test_entregar_encargo_crea_venta_con_costos_congelados(client, escenario):
     item = sql("SELECT precio_unitario, costo_unitario FROM venta_items WHERE venta_id = %s", (entrega.json()["venta_id"],))[0]
     assert float(item["precio_unitario"]) == 4000 and float(item["costo_unitario"]) == 100
 
-    # Entregar o cancelar de nuevo no es posible, y no se descuenta dos veces
-    assert client.post(f"/api/encargos/{enc['id']}/entregar", headers=auth(t["a_vendedor"]),
-                       json={"medio_pago": "efectivo"}).status_code == 409
+    # Reentregar responde la venta original (sin segundo cobro); cancelar uno entregado es 409
+    otra = client.post(f"/api/encargos/{enc['id']}/entregar", headers=auth(t["a_vendedor"]),
+                       json={"medio_pago": "efectivo"})
+    assert otra.status_code == 200 and otra.json()["duplicada"] is True
+    assert otra.json()["venta_id"] == entrega.json()["venta_id"]
+    assert otra.json()["medio_pago"] == "transferencia"
+    assert sql("SELECT count(*) AS n FROM ventas WHERE cliente_nombre = 'Don Hernán'")[0]["n"] == 1
     assert client.post(f"/api/encargos/{enc['id']}/cancelar", headers=auth(t["a_vendedor"])).status_code == 409
     assert sql("SELECT porciones_disponibles FROM almuerzos WHERE id = %s", (plato,))[0]["porciones_disponibles"] == 3
 

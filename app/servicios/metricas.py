@@ -10,6 +10,8 @@ from decimal import Decimal
 
 from fastapi import HTTPException
 
+from app.contrato import dinero
+
 PERIODOS = ("dia", "semana", "mes", "trimestre")
 
 CALENDARIO_SQL = """
@@ -68,20 +70,24 @@ WITH v AS (
 ), cobros_fiado AS (
     SELECT COALESCE(SUM(pf.monto), 0) AS monto FROM pagos_fiado pf
     WHERE pf.local_id = %(local)s AND pf.creado_en >= %(ini)s AND pf.creado_en < %(fin)s
-), por_cobrar AS (
-    SELECT COALESCE(SUM(vf.total), 0) - COALESCE(SUM(pg.pagado), 0) AS saldo
-    FROM ventas vf
-    LEFT JOIN (SELECT venta_id, SUM(monto) AS pagado FROM pagos_fiado
-               WHERE local_id = %(local)s GROUP BY venta_id) pg ON pg.venta_id = vf.id
-    WHERE vf.local_id = %(local)s AND vf.medio_pago = 'fiado'
-      AND vf.creado_en >= %(ini)s AND vf.creado_en < %(fin)s
+), fiado_generado AS (
+    -- Fiado nuevo en el período (flujo)
+    SELECT COALESCE(SUM(total), 0) AS monto FROM v WHERE medio_pago = 'fiado'
+), cartera AS (
+    -- Cartera pendiente REAL a la fecha de corte (stock): fiados creados hasta el corte
+    -- menos los pagos recibidos hasta el corte, sin importar cuándo se generó cada fiado.
+    SELECT (SELECT COALESCE(SUM(total), 0) FROM ventas
+            WHERE local_id = %(local)s AND medio_pago = 'fiado' AND creado_en < %(fin)s)
+         - (SELECT COALESCE(SUM(monto), 0) FROM pagos_fiado
+            WHERE local_id = %(local)s AND creado_en < %(fin)s) AS saldo
 )
 SELECT
     (SELECT COUNT(*) FROM v)                                             AS n_ventas,
     (SELECT COALESCE(SUM(total), 0) FROM v)                              AS ingresos,
     (SELECT COALESCE(SUM(total) FILTER (WHERE medio_pago <> 'fiado'), 0) FROM v)
         + (SELECT monto FROM cobros_fiado)                               AS cobrado,
-    (SELECT saldo FROM por_cobrar)                                       AS por_cobrar,
+    (SELECT monto FROM fiado_generado)                                   AS fiado_generado,
+    (SELECT saldo FROM cartera)                                          AS cartera_pendiente,
     (SELECT costo FROM costo_ventas)                                     AS costo_insumos,
     (SELECT costo FROM mermas)                                           AS costo_mermas
 """
@@ -106,21 +112,22 @@ def _pct(actual: Decimal, anterior: Decimal) -> float | None:
 
 
 def _metricas(fila: dict) -> dict:
-    ingresos = Decimal(fila["ingresos"])
-    costos = Decimal(fila["costo_insumos"]) + Decimal(fila["costo_mermas"])
-    ganancia = ingresos - costos
+    ingresos = dinero(fila["ingresos"])
+    costos = dinero(dinero(fila["costo_insumos"]) + dinero(fila["costo_mermas"]))
+    ganancia = dinero(ingresos - costos)
     n = int(fila["n_ventas"])
     return {
         "n_ventas": n,
         "ingresos": ingresos,
-        "cobrado": Decimal(fila["cobrado"]),
-        "por_cobrar": Decimal(fila["por_cobrar"]),
-        "costo_insumos": Decimal(fila["costo_insumos"]),
-        "costo_mermas": Decimal(fila["costo_mermas"]),
+        "cobrado": dinero(fila["cobrado"]),
+        "fiado_generado": dinero(fila["fiado_generado"]),
+        "cartera_pendiente": dinero(fila["cartera_pendiente"]),
+        "costo_insumos": dinero(fila["costo_insumos"]),
+        "costo_mermas": dinero(fila["costo_mermas"]),
         "costos": costos,
         "ganancia_neta": ganancia,
         "margen_pct": float(round(ganancia / ingresos * 100, 1)) if ingresos else None,
-        "ticket_promedio": float(round(ingresos / n, 2)) if n else None,
+        "ticket_promedio": (ingresos / n).quantize(Decimal("0.01")) if n else None,
     }
 
 
@@ -146,8 +153,8 @@ async def calcular(conn, local_id: str, periodo: str, ref: date, zona: str) -> d
     cursor = await conn.execute(RANKING_SQL, {"local": local_id, "ini": cal["inicio_actual"], "fin": cal["corte_actual"]})
     ranking = []
     for f in await cursor.fetchall():
-        ingresos, costo = Decimal(f["ingresos"]), Decimal(f["costo"])
-        ganancia = ingresos - costo
+        ingresos, costo = dinero(f["ingresos"]), dinero(f["costo"])
+        ganancia = dinero(ingresos - costo)
         ranking.append({
             "almuerzo_id": f["id"], "nombre": f["nombre"], "porciones": int(f["porciones"]),
             "ingresos": ingresos, "costo": costo, "ganancia": ganancia,

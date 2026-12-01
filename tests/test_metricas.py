@@ -37,19 +37,23 @@ def test_mes_calendario_con_zona_horaria_y_totales(client, escenario):
     actual = m["metricas"]
     assert m["en_curso"] is False
     assert actual["n_ventas"] == 3                       # la venta de 23:30 del 28-feb local cuenta en febrero
-    assert actual["ingresos"] == 15000
-    assert actual["cobrado"] == 5000 + 4000 + 2000       # efectivo + transferencia + cobro de fiado
-    assert actual["por_cobrar"] == 4000                  # fiado 6000 - pago 2000
-    assert actual["costo_insumos"] == 5500 and actual["costo_mermas"] == 1000
-    assert actual["ganancia_neta"] == 8500
+    assert float(actual["ingresos"]) == 15000
+    assert float(actual["cobrado"]) == 5000 + 4000 + 2000  # efectivo + transferencia + cobro de fiado
+    assert float(actual["fiado_generado"]) == 6000       # fiado nuevo del período
+    assert float(actual["cartera_pendiente"]) == 4000    # saldo real a la fecha de corte: 6000 - 2000
+    assert float(actual["costo_insumos"]) == 5500 and float(actual["costo_mermas"]) == 1000
+    assert float(actual["ganancia_neta"]) == 8500
     assert actual["margen_pct"] == 56.7
-    assert actual["ticket_promedio"] == 5000.0
+    assert float(actual["ticket_promedio"]) == 5000.0
 
 
 def test_limite_de_mes_respeta_la_zona_horaria_del_local(client, escenario):
     _local_con_historia(escenario)
     marzo = _metricas(client, escenario["tokens"]["a_dueno"], "mes", "2025-03-10")
     assert marzo["metricas"]["n_ventas"] == 0            # la venta de las 02:30 UTC NO es de marzo
+    # Cartera real: el fiado de febrero sigue pendiente al cierre de marzo aunque no sea de marzo
+    assert float(marzo["metricas"]["cartera_pendiente"]) == 4000
+    assert float(marzo["metricas"]["fiado_generado"]) == 0
     assert marzo["metricas_anterior"]["n_ventas"] == 3   # sí es de febrero (zona America/Santiago)
 
 
@@ -101,7 +105,7 @@ def test_ranking_de_rentabilidad_por_almuerzo(client, escenario):
     hoy = datetime.now(SANTIAGO).date().isoformat()
     ranking = _metricas(client, t["a_dueno"], "dia", hoy)["ranking_rentabilidad"]
     assert [r["nombre"] for r in ranking] == ["Estrella", "Barato"]
-    assert ranking[0]["ganancia"] == 5600 and ranking[0]["beneficio_costo"] == 15.0
+    assert float(ranking[0]["ganancia"]) == 5600 and ranking[0]["beneficio_costo"] == 15.0
 
 
 def test_vendedor_no_accede_a_metricas(client, escenario):
@@ -111,7 +115,7 @@ def test_vendedor_no_accede_a_metricas(client, escenario):
 def test_metricas_son_aisladas_por_local(client, escenario):
     _local_con_historia(escenario)
     otro = _metricas(client, escenario["tokens"]["b_dueno"], "mes", "2025-02-15")
-    assert otro["metricas"]["n_ventas"] == 0 and otro["metricas"]["ingresos"] == 0
+    assert otro["metricas"]["n_ventas"] == 0 and float(otro["metricas"]["ingresos"]) == 0
 
 
 def test_periodo_invalido_se_rechaza(client, escenario):

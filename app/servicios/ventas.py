@@ -125,6 +125,7 @@ async def registrar_encargo(conn, local_id: str, body):
 
 
 async def _bloquear_encargo(conn, local_id: str, encargo_id: int):
+    """Bloquea la fila del encargo (FOR UPDATE) para serializar transiciones concurrentes."""
     cursor = await conn.execute(
         "SELECT * FROM encargos WHERE local_id = %s AND id = %s FOR UPDATE",
         (local_id, encargo_id),
@@ -132,14 +133,25 @@ async def _bloquear_encargo(conn, local_id: str, encargo_id: int):
     fila = await cursor.fetchone()
     if fila is None:
         raise HTTPException(404, "Encargo no encontrado")
-    if fila["estado"] != "pendiente":
-        raise HTTPException(409, f"El encargo ya está {fila['estado']}")
     return fila
 
 
 async def entregar_encargo(conn, local_id: str, vendedor_id: str, encargo_id: int, medio_pago: str):
-    """Convierte el encargo en venta. Las porciones ya estaban reservadas: no se descuentan otra vez."""
+    """Convierte el encargo en venta. Devuelve (venta, creada).
+
+    Idempotente por estado: si ya fue entregado, devuelve la venta original (creada=False)
+    sin cobrar de nuevo. Las porciones ya estaban reservadas: no se descuentan otra vez.
+    """
     encargo = await _bloquear_encargo(conn, local_id, encargo_id)
+    if encargo["estado"] == "entregado":
+        cursor = await conn.execute(
+            "SELECT id, total, medio_pago, creado_en FROM ventas WHERE local_id = %s AND id = %s",
+            (local_id, encargo["venta_id"]),
+        )
+        return await cursor.fetchone(), False
+    if encargo["estado"] == "cancelado":
+        raise HTTPException(409, "No se puede entregar un encargo cancelado")
+
     cursor = await conn.execute(
         "SELECT almuerzo_id, cantidad, precio_unitario, costo_unitario FROM encargo_items WHERE local_id = %s AND encargo_id = %s",
         (local_id, encargo_id),
@@ -168,11 +180,17 @@ async def entregar_encargo(conn, local_id: str, vendedor_id: str, encargo_id: in
         "UPDATE encargos SET estado = 'entregado', venta_id = %s WHERE local_id = %s AND id = %s",
         (venta["id"], local_id, encargo_id),
     )
-    return venta
+    return venta, True
 
 
-async def cancelar_encargo(conn, local_id: str, encargo_id: int):
-    await _bloquear_encargo(conn, local_id, encargo_id)
+async def cancelar_encargo(conn, local_id: str, encargo_id: int) -> bool:
+    """Cancela y devuelve la reserva. Devuelve True si cambió de estado, False si ya estaba cancelado.
+    Un encargo entregado no se puede cancelar (409)."""
+    encargo = await _bloquear_encargo(conn, local_id, encargo_id)
+    if encargo["estado"] == "cancelado":
+        return False
+    if encargo["estado"] == "entregado":
+        raise HTTPException(409, "No se puede cancelar un encargo ya entregado")
     cursor = await conn.execute(
         "SELECT almuerzo_id, cantidad FROM encargo_items WHERE local_id = %s AND encargo_id = %s",
         (local_id, encargo_id),
@@ -185,3 +203,4 @@ async def cancelar_encargo(conn, local_id: str, encargo_id: int):
         "UPDATE encargos SET estado = 'cancelado' WHERE local_id = %s AND id = %s",
         (local_id, encargo_id),
     )
+    return True

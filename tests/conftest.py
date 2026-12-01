@@ -1,5 +1,10 @@
+import os
 import threading
 import time
+
+# Antes de importar la app: perfil rápido de Argon2 y entorno de pruebas (solo para la suite).
+os.environ["ARGON2_PERFIL"] = "pruebas"
+os.environ["ENTORNO"] = "pruebas"
 
 import psycopg
 import pytest

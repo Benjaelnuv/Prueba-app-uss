@@ -8,11 +8,11 @@ def test_ciclo_de_fiado_con_pagos_parciales(client, escenario):
     venta = vender(client, t["a_vendedor"], plato, medio="fiado", cliente="Sra. Rojas").json()
 
     pendientes = client.get("/api/fiados", headers=auth(t["a_vendedor"])).json()
-    assert pendientes[0]["saldo"] == 6000
+    assert float(pendientes[0]["saldo"]) == 6000
 
     pago = client.post(f"/api/fiados/{venta['id']}/pagos", headers=auth(t["a_vendedor"]),
                        json={"client_uuid": nuevo_uuid(), "monto": 2000, "medio_pago": "efectivo"})
-    assert pago.status_code == 201 and pago.json()["saldo_restante"] == 4000
+    assert pago.status_code == 201 and float(pago.json()["saldo_restante"]) == 4000
 
     excedido = client.post(f"/api/fiados/{venta['id']}/pagos", headers=auth(t["a_vendedor"]),
                            json={"client_uuid": nuevo_uuid(), "monto": 5000, "medio_pago": "tarjeta"})
@@ -20,7 +20,7 @@ def test_ciclo_de_fiado_con_pagos_parciales(client, escenario):
 
     total = client.post(f"/api/fiados/{venta['id']}/pagos", headers=auth(t["a_vendedor"]),
                         json={"client_uuid": nuevo_uuid(), "monto": 4000, "medio_pago": "transferencia"})
-    assert total.status_code == 201 and total.json()["saldo_restante"] == 0
+    assert total.status_code == 201 and float(total.json()["saldo_restante"]) == 0
     assert client.get("/api/fiados", headers=auth(t["a_vendedor"])).json() == []
     assert client.post(f"/api/fiados/{venta['id']}/pagos", headers=auth(t["a_vendedor"]),
                        json={"client_uuid": nuevo_uuid(), "monto": 1, "medio_pago": "efectivo"}).status_code == 409

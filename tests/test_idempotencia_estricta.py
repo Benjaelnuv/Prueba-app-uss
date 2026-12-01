@@ -87,4 +87,4 @@ def test_pago_de_fiado_mismo_uuid_contenido_distinto_da_409(client, escenario):
     assert client.post(url, headers=auth(t["a_vendedor"]), json={"client_uuid": uid, "monto": 1000, "medio_pago": "efectivo"}).status_code == 200
     assert client.post(url, headers=auth(t["a_vendedor"]), json={"client_uuid": uid, "monto": 2000, "medio_pago": "efectivo"}).status_code == 409
     # Solo se aplicó el primer pago: saldo 4000
-    assert client.get("/api/fiados", headers=auth(t["a_vendedor"])).json()[0]["saldo"] == 4000
+    assert float(client.get("/api/fiados", headers=auth(t["a_vendedor"])).json()[0]["saldo"]) == 4000

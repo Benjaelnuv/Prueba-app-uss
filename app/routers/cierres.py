@@ -6,6 +6,7 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.dependencias import Principal, requiere_roles
+from app.contrato import dinero
 from app.schemas import CierreIn
 from app.servicios.tiempo import zona_del_local
 
@@ -64,8 +65,8 @@ async def _totales_dia(conn, local_id: str, zona: str, dia: date) -> dict:
         """,
         {"l": local_id, "d": dia, "z": zona},
     )
-    fiado_pendiente = (await cursor.fetchone())["saldo"]
-    return {"n_ventas": n_ventas, **cobrado, "fiado_pendiente": fiado_pendiente}
+    fiado_pendiente = dinero((await cursor.fetchone())["saldo"])
+    return {"n_ventas": n_ventas, **{m: dinero(v) for m, v in cobrado.items()}, "fiado_pendiente": fiado_pendiente}
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -93,7 +94,7 @@ async def cerrar_caja(body: CierreIn, request: Request, p: Principal = Depends(s
                 raise HTTPException(409, f"La caja del {fecha.isoformat()} ya fue cerrada")
             cierre = await cursor.fetchone()
     return {**cierre, "n_ventas": totales["n_ventas"],
-            "total_cobrado_dia": totales["efectivo"] + totales["transferencia"] + totales["tarjeta"]}
+            "total_cobrado_dia": dinero(totales["efectivo"] + totales["transferencia"] + totales["tarjeta"])}
 
 
 @router.get("")

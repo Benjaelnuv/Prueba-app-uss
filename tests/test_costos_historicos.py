@@ -39,8 +39,8 @@ def test_metricas_del_pasado_no_cambian_tras_subir_precios(client, escenario):
 
     ranking_despues = client.get("/api/metricas?periodo=dia", headers=auth(t["a_dueno"])).json()["ranking_rentabilidad"]
     assert ranking_antes == ranking_despues  # el pasado es inmutable
-    assert ranking_despues[0]["ingresos"] == 15000 and ranking_despues[0]["costo"] == 600
+    assert float(ranking_despues[0]["ingresos"]) == 15000 and float(ranking_despues[0]["costo"]) == 600
     # Pero el costo ACTUAL sí refleja los cambios
-    assert antes[0]["costo_porcion"] == 200
+    assert float(antes[0]["costo_porcion"]) == 200
     actual = client.get("/api/almuerzos/costos", headers=auth(t["a_dueno"])).json()
-    assert actual[0]["costo_porcion"] == 1800 and actual[0]["precio"] == 12000
+    assert float(actual[0]["costo_porcion"]) == 1800 and float(actual[0]["precio"]) == 12000

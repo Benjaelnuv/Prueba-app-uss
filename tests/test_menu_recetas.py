@@ -51,8 +51,8 @@ def test_costo_beneficio_por_almuerzo(client, escenario):
 
     costos = client.get("/api/almuerzos/costos", headers=auth(t["a_dueno"])).json()
     fila = next(c for c in costos if c["id"] == lasana)
-    assert fila["costo_porcion"] == 200
-    assert fila["margen"] == 3800
+    assert fila["costo_porcion"] == "200.00"   # dinero: texto con centavos
+    assert fila["margen"] == "3800.00"
     assert fila["margen_pct"] == 95.0
 
     receta = client.get(f"/api/almuerzos/{lasana}/receta", headers=auth(t["a_dueno"])).json()

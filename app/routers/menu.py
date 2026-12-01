@@ -82,9 +82,11 @@ async def costos_almuerzos(request: Request, p: Principal = Depends(solo_dueno))
             (p.local_id,),
         )
         filas = await cursor.fetchall()
+    centavos = Decimal("0.01")
     for f in filas:
-        f["margen"] = f["precio"] - f["costo_porcion"]
-        f["margen_pct"] = round(f["margen"] / f["precio"] * 100, 1) if f["precio"] else None
+        f["costo_porcion"] = f["costo_porcion"].quantize(centavos)
+        f["margen"] = (f["precio"] - f["costo_porcion"]).quantize(centavos)
+        f["margen_pct"] = float(round(f["margen"] / f["precio"] * 100, 1)) if f["precio"] else None
     return filas
 
 
@@ -100,7 +102,10 @@ async def ver_receta(almuerzo_id: int, request: Request, p: Principal = Depends(
             """,
             (p.local_id, almuerzo_id),
         )
-        return await cursor.fetchall()
+        filas = await cursor.fetchall()
+    for f in filas:
+        f["costo_linea"] = f["costo_linea"].quantize(Decimal("0.01"))
+    return filas
 
 
 @router.put("/almuerzos/{almuerzo_id}/receta")

@@ -42,21 +42,25 @@ async def listar_encargos(request: Request, estado: str | None = None, p: Princi
 
 
 @router.post("/{encargo_id}/entregar")
-async def entregar(encargo_id: int, body: EntregaIn, request: Request, p: Principal = Depends(operativos)):
+async def entregar(encargo_id: int, body: EntregaIn, request: Request, response: Response,
+                   p: Principal = Depends(operativos)):
     async with request.app.state.pool.connection() as conn:
         async with conn.transaction():
-            venta = await entregar_encargo(conn, p.local_id, p.usuario_id, encargo_id, body.medio_pago)
-    request.app.state.bus.publicar(p.local_id, "encargo.actualizado",
-                                   {"id": encargo_id, "estado": "entregado"})
-    return {"encargo_id": encargo_id, "venta_id": venta["id"], "total": venta["total"],
-            "medio_pago": venta["medio_pago"]}
+            venta, creada = await entregar_encargo(conn, p.local_id, p.usuario_id, encargo_id, body.medio_pago)
+    response.status_code = status.HTTP_200_OK
+    if creada:
+        request.app.state.bus.publicar(p.local_id, "encargo.actualizado",
+                                       {"id": encargo_id, "estado": "entregado"})
+    return {"encargo_id": encargo_id, "estado": "entregado", "venta_id": venta["id"],
+            "total": venta["total"], "medio_pago": venta["medio_pago"], "duplicada": not creada}
 
 
 @router.post("/{encargo_id}/cancelar")
 async def cancelar(encargo_id: int, request: Request, p: Principal = Depends(operativos)):
     async with request.app.state.pool.connection() as conn:
         async with conn.transaction():
-            await cancelar_encargo(conn, p.local_id, encargo_id)
-    request.app.state.bus.publicar(p.local_id, "encargo.actualizado",
-                                   {"id": encargo_id, "estado": "cancelado"})
-    return {"encargo_id": encargo_id, "estado": "cancelado"}
+            cambiado = await cancelar_encargo(conn, p.local_id, encargo_id)
+    if cambiado:
+        request.app.state.bus.publicar(p.local_id, "encargo.actualizado",
+                                       {"id": encargo_id, "estado": "cancelado"})
+    return {"encargo_id": encargo_id, "estado": "cancelado", "duplicada": not cambiado}

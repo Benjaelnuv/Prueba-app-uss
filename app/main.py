@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app import contrato  # noqa: F401  (registra el contrato Decimal -> texto)
 from app.config import Config
 from app.db import crear_pool
 from app.eventos import BusEventos

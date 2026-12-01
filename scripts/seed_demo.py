@@ -339,7 +339,23 @@ def _insertar_local(conn, cfg: dict, dias: int, rnd: random.Random) -> dict:
             "insumos": len(cfg["insumos"]), "almuerzos": len(cfg["almuerzos"])}
 
 
+ENTORNOS_PROHIBIDOS = {"produccion", "production", "prod"}
+HOSTS_LOCALES = {"localhost", "127.0.0.1", "::1", ""}
+
+
+def verificar_entorno(url: str) -> None:
+    """Guarda contra cargar datos demo en producción o en una base remota por error."""
+    entorno = os.environ.get("ENTORNO", "desarrollo").lower()
+    if entorno in ENTORNOS_PROHIBIDOS:
+        raise RuntimeError(f"Seed bloqueado: ENTORNO={entorno}. Los datos demo nunca se cargan en producción.")
+    host = psycopg.conninfo.conninfo_to_dict(url).get("host", "") or ""
+    if host not in HOSTS_LOCALES and os.environ.get("SEED_PERMITIR_REMOTO") != "1":
+        raise RuntimeError(f"Seed bloqueado: el host '{host}' no es local. "
+                           "Para una base remota de desarrollo defina SEED_PERMITIR_REMOTO=1.")
+
+
 def ejecutar(url: str, dias: int = 90, reset: bool = False, semilla: int = 42) -> list[dict]:
+    verificar_entorno(url)
     migrar(url)
     rnd = random.Random(semilla)
     with psycopg.connect(url) as conn:
