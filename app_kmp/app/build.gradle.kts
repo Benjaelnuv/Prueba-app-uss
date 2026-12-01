@@ -58,7 +58,7 @@ android {
         minSdk = 24
         targetSdk = 35
         versionCode = 3
-        versionName = "5.0.0"
+        versionName = "1.0.0-beta.1"
     }
     signingConfigs {
         if (archivoFirma != null) {
@@ -90,7 +90,7 @@ compose.desktop {
             // Instalador de Windows (MSI). Se genera en Windows: jpackage necesita WiX Toolset.
             targetFormats(TargetFormat.Msi)
             packageName = "MiTienda"
-            packageVersion = "5.0.0"           // MSI exige mayor > 0
+            packageVersion = "1.0.0"           // MSI exige mayor > 0 (sin sufijo beta)
             description = "Mi Tienda · ventas y control para locales rurales"
             vendor = "Benjamín Bustos"
             windows {

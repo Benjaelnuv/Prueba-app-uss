@@ -245,6 +245,8 @@ una integración certificada (Etapa 2, pendiente).
 
 ## 9. Estado del proyecto
 
+Versión actual: **1.0.0-beta.1** (pre-release). Ver las notas de la release en GitHub.
+
 | Fase | Contenido | Estado |
 |---|---|---|
 | 1 | Backend multitenant, migraciones, roles, aislamiento, pruebas | Completa |
