@@ -7,6 +7,7 @@ data class SesionGuardada(
     val token: String,
     val rol: String,
     val localId: String?,
+    val usuarioId: String?,
     val expiraEn: String?,
 )
 
@@ -21,14 +22,14 @@ interface AlmacenSesion {
     suspend fun borrar()
 }
 
-/** Serialización simple clave=valor (una por línea, valores escapados). Común a las plataformas. */
+/** Serialización clave=valor (una por línea, valores escapados). Común a las plataformas. */
 internal object CodecSesion {
     private fun esc(v: String) = v.replace("\\", "\\\\").replace("\n", "\\n").replace("=", "\\e")
     private fun des(v: String) = v.replace("\\e", "=").replace("\\n", "\n").replace("\\\\", "\\")
 
     fun codificar(s: SesionGuardada): String = listOf(
         "url" to s.url, "email" to s.email, "token" to s.token, "rol" to s.rol,
-        "local" to (s.localId ?: ""), "expira" to (s.expiraEn ?: ""),
+        "local" to (s.localId ?: ""), "usuario" to (s.usuarioId ?: ""), "expira" to (s.expiraEn ?: ""),
     ).joinToString("\n") { (k, v) -> "$k=${esc(v)}" }
 
     fun decodificar(texto: String): SesionGuardada? {
@@ -37,12 +38,14 @@ internal object CodecSesion {
         }
         val url = mapa["url"]?.takeIf { it.isNotBlank() } ?: return null
         val token = mapa["token"]?.takeIf { it.isNotBlank() } ?: return null
+        val usuario = mapa["usuario"]?.takeIf { it.isNotBlank() } ?: return null   // sin usuario no hay aislamiento: no restaurar
         return SesionGuardada(
             url = url,
             email = mapa["email"].orEmpty(),
             token = token,
             rol = mapa["rol"].orEmpty(),
             localId = mapa["local"]?.takeIf { it.isNotBlank() },
+            usuarioId = usuario,
             expiraEn = mapa["expira"]?.takeIf { it.isNotBlank() },
         )
     }

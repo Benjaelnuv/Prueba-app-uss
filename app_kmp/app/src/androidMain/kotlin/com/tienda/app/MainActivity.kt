@@ -24,6 +24,11 @@ class MainActivity : ComponentActivity() {
             TiendaCompose(
                 crear = { url -> ensamblaje.obtener(url) },
                 sesiones = sesiones,
+                guardar = { nombre, contenido ->
+                    // Carpeta de descargas propia de la app (no requiere permisos de almacenamiento)
+                    val carpeta = getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+                    java.io.File(carpeta, nombre).apply { writeText(contenido, Charsets.UTF_8) }.absolutePath
+                },
             )
         }
     }

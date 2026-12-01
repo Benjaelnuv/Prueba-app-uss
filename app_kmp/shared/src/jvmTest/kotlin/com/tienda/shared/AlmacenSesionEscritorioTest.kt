@@ -16,7 +16,7 @@ class AlmacenSesionEscritorioTest {
     fun guardaLeeYBorraLaSesion() = runBlocking {
         val archivo = File.createTempFile("sesion-test", ".dat").apply { delete(); deleteOnExit() }
         val almacen = AlmacenSesionEscritorio(archivo)
-        val sesion = SesionGuardada("http://servidor:8000", "dueno@x.cl", "jwt.abc.def", "dueno", "L1", null)
+        val sesion = SesionGuardada("http://servidor:8000", "dueno@x.cl", "jwt.abc.def", "dueno", "L1", "U1", null)
         almacen.guardar(sesion)
         assertEquals(sesion, almacen.leer())
         almacen.borrar()
@@ -26,7 +26,7 @@ class AlmacenSesionEscritorioTest {
     @Test
     fun elArchivoSoloLoPuedeLeerElUsuario() = runBlocking {
         val archivo = File.createTempFile("sesion-perm", ".dat").apply { deleteOnExit() }
-        AlmacenSesionEscritorio(archivo).guardar(SesionGuardada("http://x", "a@b.cl", "t", "dueno", null, null))
+        AlmacenSesionEscritorio(archivo).guardar(SesionGuardada("http://x", "a@b.cl", "t", "dueno", "L1", "U1", null))
         val permisos = runCatching { Files.getPosixFilePermissions(archivo.toPath()) }.getOrNull()
         if (permisos != null) {
             assertEquals(PosixFilePermissions.fromString("rw-------"), permisos)

@@ -65,6 +65,29 @@ class ClienteTienda(
         return respuesta
     }
 
+    suspend fun cierres(): List<CierreResumen> =
+        solicitar("GET", "/api/cierres", null, kotlinx.serialization.builtins.ListSerializer(CierreResumen.serializer()))
+
+    suspend fun insumos(): List<InsumoDetalle> =
+        solicitar("GET", "/api/insumos", null, kotlinx.serialization.builtins.ListSerializer(InsumoDetalle.serializer()))
+
+    suspend fun receta(almuerzoId: Long): List<RecetaLinea> =
+        solicitar("GET", "/api/almuerzos/$almuerzoId/receta", null,
+            kotlinx.serialization.builtins.ListSerializer(RecetaLinea.serializer()))
+
+    suspend fun costos(): List<CostoAlmuerzo> =
+        solicitar("GET", "/api/almuerzos/costos", null, kotlinx.serialization.builtins.ListSerializer(CostoAlmuerzo.serializer()))
+
+    /** CSV del período (solo dueño). Devuelve el texto sin el BOM inicial. */
+    suspend fun exportarCsv(tipo: String, desde: String, hasta: String): String {
+        val cruda = enviar("GET", "/api/exportes/$tipo.csv?desde=$desde&hasta=$hasta", null)
+        return when (cruda) {
+            RespuestaCruda.SinConexion -> throw SinConexionException()
+            is RespuestaCruda.Recibida -> if (cruda.codigo in 200..299) cruda.cuerpo.removePrefix("\uFEFF")
+                                          else throw ErrorApi(cruda.codigo, detalleDe(cruda.cuerpo))
+        }
+    }
+
     suspend fun stock(): List<StockDto> =
         solicitar("GET", "/api/stock", null, kotlinx.serialization.builtins.ListSerializer(StockDto.serializer()))
 

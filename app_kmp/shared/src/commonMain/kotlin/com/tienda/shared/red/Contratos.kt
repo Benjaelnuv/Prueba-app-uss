@@ -11,6 +11,7 @@ data class LoginRespuesta(
     val rol: String,
     @SerialName("local_id") val localId: String? = null,
     @SerialName("expira_en") val expiraEn: String? = null,
+    @SerialName("usuario_id") val usuarioId: String? = null,
 )
 
 @Serializable
@@ -179,3 +180,69 @@ data class ErrorDetalle(val detail: String = "")
 
 @Serializable
 data class LoginDto(val email: String, val password: String)
+
+// ---- Fase 4: paridad con Fase 2 (cierre de caja, menú, recetas, costos, vendedores, exportación)
+
+@Serializable
+data class CierreResumen(
+    val id: Long,
+    val fecha: String,
+    val efectivo: String,
+    val transferencia: String,
+    val tarjeta: String,
+    @SerialName("fiado_pendiente") val fiadoPendiente: String,
+    @SerialName("total_cobrado") val totalCobrado: String,
+)
+
+@Serializable
+data class InsumoDetalle(
+    val id: Long,
+    val nombre: String,
+    val unidad: String,
+    val stock: String,
+    @SerialName("stock_minimo") val stockMinimo: String,
+    @SerialName("costo_unitario") val costoUnitario: String,
+)
+
+@Serializable
+data class RecetaLinea(
+    @SerialName("insumo_id") val insumoId: Long,
+    val nombre: String,
+    val cantidad: String,
+    @SerialName("costo_unitario") val costoUnitario: String,
+    @SerialName("costo_linea") val costoLinea: String,
+)
+
+@Serializable
+data class CostoAlmuerzo(
+    val id: Long,
+    val nombre: String,
+    val precio: String,
+    @SerialName("costo_porcion") val costoPorcion: String,
+    val margen: String,
+    @SerialName("margen_pct") val margenPct: Double? = null,
+)
+
+@Serializable
+data class CierreDto(val fecha: String? = null)
+
+@Serializable
+data class PorcionDto(@SerialName("almuerzo_id") val almuerzoId: Long, val porciones: Int)
+
+@Serializable
+data class MenuDto(val porciones: List<PorcionDto>)
+
+@Serializable
+data class PrecioPatch(val precio: String)
+
+@Serializable
+data class CostoInsumoPatch(@SerialName("costo_unitario") val costoUnitario: String)
+
+@Serializable
+data class IngredienteDto(@SerialName("insumo_id") val insumoId: Long, val cantidad: String)
+
+@Serializable
+data class RecetaDto(val ingredientes: List<IngredienteDto>)
+
+@Serializable
+data class VendedorDto(val email: String, val password: String)

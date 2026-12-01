@@ -1,0 +1,5 @@
+-- v1 -> v2: asocia cada operación pendiente a su local y usuario.
+-- Las filas anteriores quedan con '' y NO se envían (no tienen sesión asociada); se muestran como ajenas.
+ALTER TABLE operacion ADD COLUMN local_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE operacion ADD COLUMN usuario_id TEXT NOT NULL DEFAULT '';
+CREATE INDEX operacion_sesion_idx ON operacion(local_id, usuario_id, estado, id);

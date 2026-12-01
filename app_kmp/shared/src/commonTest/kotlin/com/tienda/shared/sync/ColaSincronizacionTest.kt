@@ -21,11 +21,15 @@ class MemoriaAlmacen : AlmacenOutbox, CacheMenu {
     override suspend fun insertar(op: NuevaOperacion): Long {
         val id = ++secuencia
         filas += OperacionOutbox(id, op.tipo, op.clientUuid, op.metodo, op.ruta, op.cuerpo,
-            EstadoOperacion.PENDIENTE, 0, null, op.creadoEn)
+            EstadoOperacion.PENDIENTE, 0, null, op.creadoEn, op.localId, op.usuarioId)
         return id
     }
 
-    override suspend fun pendientes() = filas.filter { it.estado == EstadoOperacion.PENDIENTE }
+    override suspend fun pendientesDe(identidad: Identidad) = filas.filter {
+        it.estado == EstadoOperacion.PENDIENTE && it.localId == identidad.localId && it.usuarioId == identidad.usuarioId
+    }
+    override suspend fun contarPendientesDe(identidad: Identidad) = pendientesDe(identidad).size.toLong()
+    override suspend fun contarPendientesTotal() = filas.count { it.estado == EstadoOperacion.PENDIENTE }.toLong()
     override suspend fun recientes(limite: Int) = filas.takeLast(limite).reversed()
     override suspend fun contar(estado: EstadoOperacion) = filas.count { it.estado == estado }.toLong()
 
@@ -41,6 +45,8 @@ class MemoriaAlmacen : AlmacenOutbox, CacheMenu {
 
     fun estado(id: Long) = filas.first { it.id == id }.estado
 }
+
+val SESION_PRUEBA = Identidad("L1", "U1")
 
 /** Servidor simulado con la misma semántica de idempotencia que el backend. */
 class ServidorFalso : EnvioRed {
@@ -75,6 +81,7 @@ class ColaSincronizacionTest {
         val almacen = MemoriaAlmacen()
         val servidor = ServidorFalso()
         val cola = ColaSincronizacion(almacen, servidor)
+        cola.fijarIdentidad(SESION_PRUEBA)
         val id = cola.encolar("venta", "u1", "POST", "/api/ventas", cuerpo("u1"))
 
         val r = cola.procesarPendientes()
@@ -90,6 +97,7 @@ class ColaSincronizacionTest {
         val almacen = MemoriaAlmacen()
         val servidor = ServidorFalso()
         val cola = ColaSincronizacion(almacen, servidor)
+        cola.fijarIdentidad(SESION_PRUEBA)
         servidor.ventasAplicadas["u1"] = cuerpo("u1")     // el servidor ya lo tenía (respuesta perdida)
         val id = cola.encolar("venta", "u1", "POST", "/api/ventas", cuerpo("u1"))
 
@@ -103,6 +111,7 @@ class ColaSincronizacionTest {
         val almacen = MemoriaAlmacen()
         val servidor = ServidorFalso()
         val cola = ColaSincronizacion(almacen, servidor)
+        cola.fijarIdentidad(SESION_PRUEBA)
         servidor.ventasAplicadas["u1"] = cuerpo("u1", cantidad = 1)
         val conflicto = cola.encolar("venta", "u1", "POST", "/api/ventas", cuerpo("u1", cantidad = 9))
         val otra = cola.encolar("venta", "u2", "POST", "/api/ventas", cuerpo("u2"))
@@ -123,6 +132,7 @@ class ColaSincronizacionTest {
         val almacen = MemoriaAlmacen()
         val servidor = ServidorFalso()
         val cola = ColaSincronizacion(almacen, servidor)
+        cola.fijarIdentidad(SESION_PRUEBA)
         val a = cola.encolar("venta", "a", "POST", "/api/ventas", cuerpo("a"))
         val b = cola.encolar("venta", "b", "POST", "/api/ventas", cuerpo("b"))
 
@@ -147,6 +157,7 @@ class ColaSincronizacionTest {
         val almacen = MemoriaAlmacen()
         val servidor = ServidorFalso()
         val cola = ColaSincronizacion(almacen, servidor)
+        cola.fijarIdentidad(SESION_PRUEBA)
         cola.encolar("venta", "x", "POST", "/api/ventas", cuerpo("x"))
 
         // El servidor aplica la venta pero la respuesta se pierde en el camino:
@@ -168,6 +179,7 @@ class ColaSincronizacionTest {
         val almacen = MemoriaAlmacen()
         val servidor = ServidorFalso()
         val cola = ColaSincronizacion(almacen, servidor)
+        cola.fijarIdentidad(SESION_PRUEBA)
         cola.encolar("venta", "k", "POST", "/api/ventas", cuerpo("k"))
         servidor.respuestaForzada = { RespuestaCruda.Recibida(401, """{"detail":"Token inválido"}""") }
 
@@ -182,6 +194,7 @@ class ColaSincronizacionTest {
         val almacen = MemoriaAlmacen()
         val servidor = ServidorFalso()
         val cola = ColaSincronizacion(almacen, servidor)
+        cola.fijarIdentidad(SESION_PRUEBA)
         val id = cola.encolar("venta", "s", "POST", "/api/ventas", cuerpo("s"))
         servidor.respuestaForzada = { RespuestaCruda.Recibida(503, "caído") }
         assertEquals(Motivo.SERVIDOR_NO_DISPONIBLE, cola.procesarPendientes().motivo)
@@ -224,6 +237,7 @@ class DespertarColaTest {
         val almacen = MemoriaAlmacen()
         val servidor = ServidorFalso()
         val cola = ColaSincronizacion(almacen, servidor)
+        cola.fijarIdentidad(SESION_PRUEBA)
         backgroundScope.launch { cola.bucleDeReintentos() }
         runCurrent()                                        // primera pasada: cola vacía, duerme 10 s
 
@@ -242,6 +256,7 @@ class DespertarColaTest {
         val almacen = MemoriaAlmacen()
         val servidor = ServidorFalso()
         val cola = ColaSincronizacion(almacen, servidor)
+        cola.fijarIdentidad(SESION_PRUEBA)
         backgroundScope.launch { cola.bucleDeReintentos() }
         runCurrent()
         cola.encolar("venta", "e1", "POST", "/api/ventas",

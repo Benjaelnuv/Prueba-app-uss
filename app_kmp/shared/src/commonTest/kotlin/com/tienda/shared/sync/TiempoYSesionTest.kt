@@ -20,7 +20,7 @@ class TiempoYSesionTest {
     @Test
     fun sesionGuardadaHaceIdaYVuelta() {
         val original = SesionGuardada("http://10.0.0.5:8000", "dueno@x.cl", "tok=en\\con\nsaltos",
-            "dueno", "abc-123", "2030-01-01T00:00:00+00:00")
+            "dueno", "abc-123", "usr-9", "2030-01-01T00:00:00+00:00")
         assertEquals(original, decodificarSesion(codificarSesion(original)))
     }
 
@@ -28,5 +28,6 @@ class TiempoYSesionTest {
     fun sesionIncompletaNoSeRestaura() {
         assertNull(decodificarSesion("url=http://x\nemail=a@b.cl"))   // sin token
         assertNull(decodificarSesion(""))
+        assertNull(decodificarSesion("url=http://x\ntoken=t\nlocal=L1"))   // sin usuario: no se restaura
     }
 }

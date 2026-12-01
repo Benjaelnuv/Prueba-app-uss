@@ -7,6 +7,7 @@ import com.tienda.shared.sync.ColaSincronizacion
 import com.tienda.shared.sync.EstadoOperacion
 import com.tienda.shared.sync.MENSAJE_DUPLICADA
 import com.tienda.shared.sync.SqlDelightAlmacen
+import com.tienda.shared.sync.nuevoClientUuid
 import io.ktor.client.engine.cio.CIO
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
@@ -57,18 +58,18 @@ class IntegracionBackendTest {
         val uuid = app.registrarVenta(mapOf(plato.id to 1), "efectivo", "Integración")
         val primera = cola.procesarPendientes()
         assertEquals(1, primera.sincronizadas, "la venta debe confirmarse en el servidor")
-        assertEquals(uuid, almacen.pendientes().ifEmpty { almacen.recientes(1) }.first().clientUuid)
+        assertEquals(uuid, almacen.recientes(1).first().clientUuid)
 
         // 3. Reenvío del mismo uuid y mismo contenido => duplicada (no se crea otra venta)
         val ops = almacen.recientes(1).first()
-        almacen.insertar(com.tienda.shared.sync.NuevaOperacion(ops.tipo, ops.clientUuid, ops.metodo, ops.ruta, ops.cuerpo, 0L))
+        almacen.insertar(com.tienda.shared.sync.NuevaOperacion(ops.tipo, ops.clientUuid, ops.metodo, ops.ruta, ops.cuerpo, 0L, ops.localId, ops.usuarioId))
         val segunda = cola.procesarPendientes()
         assertEquals(1, segunda.sincronizadas)
         assertEquals(MENSAJE_DUPLICADA, almacen.recientes(1).first().mensaje)
 
         // 4. Mismo uuid con contenido distinto => 409 explícito, no reintentable
         val alterado = ops.cuerpo.replace("\"cantidad\":1", "\"cantidad\":3")
-        almacen.insertar(com.tienda.shared.sync.NuevaOperacion(ops.tipo, ops.clientUuid, ops.metodo, ops.ruta, alterado, 0L))
+        almacen.insertar(com.tienda.shared.sync.NuevaOperacion(ops.tipo, ops.clientUuid, ops.metodo, ops.ruta, alterado, 0L, ops.localId, ops.usuarioId))
         val tercera = cola.procesarPendientes()
         assertEquals(1, tercera.conflictos)
         assertEquals(EstadoOperacion.CONFLICTO, almacen.recientes(1).first().estado)
@@ -154,5 +155,36 @@ class IntegracionBackendTest {
 
         app2.cerrarSesion()
         assertEquals(null, sesiones.guardada)
+    }
+
+    @Test
+    fun paridadFase2ContraElBackendReal() = runBlocking {
+        assumeTrue("Backend no disponible en $base (omitido)", backendDisponible())
+        val (cliente, almacen, cola) = montar()
+        val app = TiendaApp(cliente, almacen, almacen, cola)
+        app.iniciarSesion("dueno@elcruce.demo", "demo-clave-2025")
+
+        // Lecturas de paridad
+        val costos = app.costos()
+        assertTrue(costos.isNotEmpty(), "el seed tiene platos con costo")
+        assertTrue(app.insumos().isNotEmpty())
+        app.receta(costos.first().id)                        // no debe lanzar
+        assertTrue(app.cierres().size >= 1, "el seed deja cierres de días anteriores")
+        val hoy = com.tienda.shared.sync.isoUtc(com.tienda.shared.sync.ahoraEpochMs()).substring(0, 10)
+        val csv = app.exportarCsv("ventas", hoy.substring(0, 8) + "01", hoy)
+        assertTrue(csv.startsWith("id,fecha,hora,medio_pago"), csv.take(80))
+        assertTrue(app.textoWhatsapp().contains("MENÚ DEL DÍA"))
+
+        // Escrituras de paridad por la cola (idempotentes o explícitas)
+        val mapa = app.almuerzos().associate { it.id to it.porciones }
+        assertTrue(app.enviarYResumir(app.fijarMenuDelDia(mapa)) is com.tienda.shared.ResultadoAccion.Sincronizada)
+        val plato = costos.first()
+        assertTrue(app.enviarYResumir(app.cambiarPrecio(plato.id, Dinero.parse(plato.precio))) is com.tienda.shared.ResultadoAccion.Sincronizada)
+        val cierre = app.enviarYResumir(app.cerrarCaja(null))
+        assertTrue(cierre is com.tienda.shared.ResultadoAccion.Sincronizada || cierre is com.tienda.shared.ResultadoAccion.Conflicto, cierre.toString())
+
+        // Alta de vendedor en línea (correo único por corrida)
+        val alta = app.crearVendedor("vend-${nuevoClientUuid().take(8)}@elcruce.demo", "clave-muy-larga-1")
+        assertTrue(alta is com.tienda.shared.ResultadoAccion.Sincronizada, alta.toString())
     }
 }

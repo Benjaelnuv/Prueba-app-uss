@@ -19,6 +19,8 @@ data class OperacionOutbox(
     val intentos: Int,
     val mensaje: String?,
     val creadoEn: Long,
+    val localId: String,
+    val usuarioId: String,
 )
 
 data class NuevaOperacion(
@@ -28,37 +30,47 @@ data class NuevaOperacion(
     val ruta: String,
     val cuerpo: String,
     val creadoEn: Long,
+    val localId: String,
+    val usuarioId: String,
 )
 
 /** Persistencia de la cola. Implementaciones: SQLDelight (producción) y memoria (pruebas). */
 interface AlmacenOutbox {
     suspend fun insertar(op: NuevaOperacion): Long
-    suspend fun pendientes(): List<OperacionOutbox>
+    suspend fun pendientesDe(identidad: Identidad): List<OperacionOutbox>
+    suspend fun contarPendientesDe(identidad: Identidad): Long
+    suspend fun contarPendientesTotal(): Long
     suspend fun recientes(limite: Int): List<OperacionOutbox>
     suspend fun contar(estado: EstadoOperacion): Long
     suspend fun cambiarEstado(id: Long, estado: EstadoOperacion, mensaje: String?)
     suspend fun registrarIntento(id: Long, mensaje: String?)
 }
 
-/** Caché local del menú para poder vender sin internet. */
+/** Caché local del menú para poder vender sin red. */
 interface CacheMenu {
     suspend fun guardarMenu(almuerzos: List<Almuerzo>)
     suspend fun menu(): List<Almuerzo>
 }
 
-/**
- * Implementación SQLDelight: sobrevive a cierres de la app.
- * Todas las consultas se ejecutan en Dispatchers.Default, nunca en el hilo de la UI.
- */
+/** Implementación SQLDelight. Consultas en Dispatchers.Default, nunca en el hilo de la UI. */
 class SqlDelightAlmacen(private val db: TiendaDb) : AlmacenOutbox, CacheMenu {
 
     override suspend fun insertar(op: NuevaOperacion): Long = withContext(Dispatchers.Default) {
-        db.outboxQueries.insertarOperacion(op.tipo, op.clientUuid, op.metodo, op.ruta, op.cuerpo, op.creadoEn)
+        db.outboxQueries.insertarOperacion(op.tipo, op.clientUuid, op.metodo, op.ruta, op.cuerpo,
+            op.creadoEn, op.localId, op.usuarioId)
         db.outboxQueries.ultimoId().executeAsOne()
     }
 
-    override suspend fun pendientes(): List<OperacionOutbox> = withContext(Dispatchers.Default) {
-        db.outboxQueries.pendientes().executeAsList().map { it.aModelo() }
+    override suspend fun pendientesDe(identidad: Identidad): List<OperacionOutbox> = withContext(Dispatchers.Default) {
+        db.outboxQueries.pendientesDeSesion(identidad.localId, identidad.usuarioId).executeAsList().map { it.aModelo() }
+    }
+
+    override suspend fun contarPendientesDe(identidad: Identidad): Long = withContext(Dispatchers.Default) {
+        db.outboxQueries.contarPendientesDeSesion(identidad.localId, identidad.usuarioId).executeAsOne()
+    }
+
+    override suspend fun contarPendientesTotal(): Long = withContext(Dispatchers.Default) {
+        db.outboxQueries.contarPendientesTotal().executeAsOne()
     }
 
     override suspend fun recientes(limite: Int): List<OperacionOutbox> = withContext(Dispatchers.Default) {
@@ -101,5 +113,7 @@ class SqlDelightAlmacen(private val db: TiendaDb) : AlmacenOutbox, CacheMenu {
         intentos = intentos.toInt(),
         mensaje = mensaje,
         creadoEn = creado_en,
+        localId = local_id,
+        usuarioId = usuario_id,
     )
 }

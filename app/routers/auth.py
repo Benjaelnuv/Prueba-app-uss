@@ -39,4 +39,5 @@ async def login(body: LoginIn, request: Request):
         "expira_en": expira.isoformat(),
         "rol": fila["rol"],
         "local_id": local_id,
+        "usuario_id": str(fila["id"]),
     }

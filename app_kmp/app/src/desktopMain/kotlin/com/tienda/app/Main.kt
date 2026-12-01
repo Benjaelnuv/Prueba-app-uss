@@ -16,6 +16,13 @@ fun main() = application {
     val sesiones = AlmacenSesionEscritorio(File(carpeta, "sesion.dat"))
     val ensamblaje = Ensamblaje(db, sesiones, { CIO.create() }, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     Window(onCloseRequest = ::exitApplication, title = "Mi Tienda") {
-        TiendaCompose(crear = { url -> ensamblaje.obtener(url) }, sesiones = sesiones)
+        TiendaCompose(
+            crear = { url -> ensamblaje.obtener(url) },
+            sesiones = sesiones,
+            guardar = { nombre, contenido ->
+                val descargas = File(System.getProperty("user.home"), "Downloads").apply { mkdirs() }
+                File(descargas, nombre).apply { writeText(contenido, Charsets.UTF_8) }.absolutePath
+            },
+        )
     }
 }

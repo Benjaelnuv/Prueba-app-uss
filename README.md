@@ -1,16 +1,210 @@
-# Mi Tienda: insumos, almuerzos, pedidos y alimentos
+# Mi Tienda · Plataforma para locales al paso y minimarkets rurales
 
-## 1. Servidor (computadora)
-    python3 pruebas_e2e.py   # opcional: verifica la API
-    python3 server.py        # http://localhost:8000 (base: tienda.db)
+Control de **insumos, almuerzos, encargos, fiados, caja y ganancias** para locales de carretera y
+minimarkets rurales, con **funcionamiento sin internet** y sincronización automática.
 
-## 2. App Flutter (Android y Windows)
-    cd app_tienda
-    flutter pub get
-    flutter run -d windows                # PC (en Windows)
-    flutter build apk --release           # APK para Android
+- **Backend multitenant** (FastAPI + PostgreSQL): cada local está aislado; roles superadmin, dueño y vendedor.
+- **App Android y escritorio** (Kotlin Multiplatform + Compose): la venta sigue funcionando sin señal.
+- **Métricas reales** por día, semana, mes y trimestre, con calendario de la zona horaria del local.
 
-En el celular, en el ícono de configuración, escriba la IP de la computadora,
-por ejemplo http://192.168.1.20:8000 (mismo wifi).
+![CI](actions/workflows/ci.yml/badge.svg)
 
-Las pruebas de la API: `python3 pruebas_e2e.py` (requiere el servidor encendido).
+---
+
+## 1. Arquitectura
+
+```mermaid
+flowchart LR
+    subgraph Equipo["Celular o PC del local"]
+        UI["UI Compose\n(venta, encargos, inventario, métricas…)"]
+        FA["TiendaApp\n(fachada de negocio)"]
+        COLA[("Outbox SQLite\nventas pendientes\nclient_uuid + local_id + usuario_id")]
+        SES[("Sesión segura\nKeystore / archivo 600")]
+        UI --> FA
+        FA --> COLA
+        FA --> SES
+    end
+
+    subgraph Nube["Servidor (DBaaS)"]
+        API["API FastAPI\nJWT · roles · SSE\nidempotencia por client_uuid"]
+        DB[("PostgreSQL\nlocales · usuarios · ventas · insumos…\nFKs compuestas (local_id, id)")]
+        API --> DB
+    end
+
+    COLA -- "HTTPS + Bearer\nsolo la sesión activa" --> API
+    API -- "eventos SSE del propio local" --> UI
+```
+
+**Decisiones clave**
+
+| Tema | Decisión |
+|---|---|
+| Multitenancy | `local_id` sale **siempre del token JWT**, nunca del body. Llaves foráneas compuestas `(local_id, id)` impiden referencias cruzadas incluso con SQL directo. |
+| Sin internet | Cada venta se guarda en el celular con un `client_uuid` antes de enviarse. Reintentos idempotentes: nunca se duplica ni se descuenta dos veces. |
+| Aislamiento offline | Cada operación queda ligada al `local_id` y `usuario_id` de la sesión que la creó. Otra cuenta en el mismo equipo **no** la envía. |
+| Dinero | Montos como texto decimal (`"1794867.80"`) en la API y centavos `Long` en la app. Nunca `Float` ni `Double`. |
+| Histórico | Cada ítem vendido guarda precio y costo del momento. Cambiar precios o recetas no altera meses anteriores. |
+| Concurrencia | Descuento de porciones e insumos con `UPDATE … WHERE disponible >= cantidad`: sin sobreventa ni stock negativo. |
+| Tiempo real | Eventos SSE por local (sin consultas en bucle a la base). |
+
+## 2. Estructura del repositorio
+
+```
+app/                  Backend FastAPI (routers, servicios, seguridad, migrador)
+migraciones/          Esquema SQL versionado: 001 … 004
+scripts/seed_demo.py  Datos demo: 2 locales y 90 días de historia
+tests/                Batería pytest (97 pruebas: aislamiento, permisos, idempotencia, métricas…)
+app_kmp/              App Kotlin Multiplatform
+  shared/             Lógica compartida: dominio, red, outbox, sincronización (commonMain)
+  app/                UI Compose (Android y escritorio)
+  branding/logo.svg   Logo de la app
+app_tienda/           App Flutter anterior (en retiro, ver sección 9)
+.github/workflows/ci.yml   Integración continua
+```
+
+## 3. Puesta en marcha local
+
+Requisitos: Python 3.11+, PostgreSQL 15+ (o `docker compose up -d`), JDK 17 y Android SDK 35 para la app.
+
+```bash
+# Backend
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+cp .env.example .env                       # ajuste DATABASE_URL y JWT_SECRET
+export $(grep -v '^#' .env | xargs)
+.venv/bin/python -m app.migrador           # aplica migraciones versionadas (idempotente)
+.venv/bin/python -m scripts.seed_demo --reset   # SOLO desarrollo: datos demo
+.venv/bin/uvicorn app.main:crear_app --factory --port 8000
+# Documentación interactiva: http://localhost:8000/docs
+```
+
+Cuentas demo (solo desarrollo): `dueno@elcruce.demo`, `vendedor@elcruce.demo`, `dueno@losrobles.demo`. Clave: `demo-clave-2025`.
+
+```bash
+# App (Android o escritorio)
+cd app_kmp
+./gradlew :app:run                          # escritorio
+./gradlew :app:assembleDebug                # APK en app/build/outputs/apk/debug/
+```
+En el emulador de Android use `http://10.0.2.2:8000` como servidor (localhost apunta al emulador).
+
+## 4. Pruebas
+
+```bash
+# Backend (requiere PostgreSQL con una base tienda_test)
+TEST_DATABASE_URL=postgresql://tienda:tienda@localhost:5432/tienda_test .venv/bin/pytest
+
+# App: lógica compartida + integración con el backend
+python -m scripts.seed_demo --reset         # la integración consume stock del demo: recargar antes
+BACKEND_URL=http://localhost:8000 ./gradlew :shared:jvmTest
+```
+
+Sin `BACKEND_URL` activo, las pruebas de integración se **omiten** (aparecen como *skipped*), no pasan en falso.
+
+CI (`.github/workflows/ci.yml`) ejecuta ambas baterías en cada push y pull request.
+
+## 5. Despliegue en DBaaS (Neon o Supabase)
+
+El backend no tiene estado propio: todo está en PostgreSQL. Pasos:
+
+1. **Crear la base.** En Neon (o Supabase) cree un proyecto y copie la cadena de conexión.
+   Use **conexión directa o de sesión** (no el pooler de transacciones de Supabase en puerto 6543:
+   psycopg usa sentencias preparadas y no funcionan con ese modo).
+   Formato: `postgresql://USUARIO:CLAVE@HOST/BASE?sslmode=require`.
+2. **Variables de entorno** en el servicio que aloja la API (Render, Railway, Fly.io, VPS…):
+   ```
+   DATABASE_URL=postgresql://...?sslmode=require
+   JWT_SECRET=<32+ caracteres aleatorios, p. ej. python -c "import secrets;print(secrets.token_urlsafe(48))">
+   JWT_MINUTOS=60
+   POOL_MIN=1
+   POOL_MAX=5
+   ENTORNO=produccion          # bloquea el seed de datos demo
+   ```
+3. **Migrar** (una vez por versión): `python -m app.migrador`. Es idempotente y no borra datos.
+4. **Arrancar la API:** `uvicorn app.main:crear_app --factory --host 0.0.0.0 --port $PORT`.
+5. **Crear el superadmin:** `python -m app.cli crear-superadmin correo@dominio.cl` (pide la clave en consola).
+6. **Dar de alta un local** con la API (`POST /api/admin/locales`) y su dueño (`POST /api/admin/locales/{id}/usuarios`).
+7. **Verificar:** `GET /health` debe responder `{"status":"ok","base_de_datos":"ok",...}`.
+
+Recomendaciones antes de vender: servir la API solo por **HTTPS**, rotar `JWT_SECRET` cada cierto tiempo,
+y activar copias de seguridad automáticas del proveedor de base de datos.
+La app Android está configurada hoy para pruebas (`usesCleartextTraffic`): en la versión comercial,
+use solo HTTPS y retire esa opción.
+
+## 6. Manual del dueño
+
+**Primer ingreso.** Abra *Mi Tienda*, escriba la dirección del servidor que le entregó su proveedor,
+su correo y su clave. El equipo recuerda la sesión: la próxima vez entra directo.
+
+**Vender (pestaña Venta).** Toque un plato para sumarlo; con el botón **−** quita uno.
+Elija el medio de pago (efectivo viene marcado) y toque **COBRAR**. Si no hay señal, la venta
+queda guardada en el equipo y se envía sola cuando vuelve la conexión. La franja muestra lo que pasó.
+
+**Encargos.** *Nuevo encargo*: nombre del cliente, minutos hasta el retiro, servir o llevar, y los platos.
+En la lista, **Entregar** lo convierte en venta (una sola vez: reenviar no cobra dos veces) y **Cancelar** devuelve las porciones.
+
+**Inventario.** Toque un insumo, elija *merma*, *salida* o *entrada* (la entrada es solo del dueño),
+la cantidad y una nota. Los insumos bajo el mínimo aparecen marcados.
+
+**Fiados.** Lista de lo que deben los clientes. Escriba el monto que pagan y toque **Cobrar**.
+No se puede cobrar más que el saldo.
+
+**Métricas.** Día, semana, mes o trimestre. *Cobrado* es lo que entró en el período;
+*fiado generado* son las ventas a crédito nuevas; *cartera pendiente* es lo que le deben hoy en total.
+*Ganancia neta* = ingresos − costos (insumos y mermas). El ranking le muestra qué platos dejan más.
+
+**Caja.** Al final del día toque **Cerrar caja de hoy**. Verá el cuadre por efectivo, transferencia y tarjeta,
+y el fiado pendiente. Si ya cerró ese día, se lo indicará.
+
+**Menú del día.** Escriba cuántas porciones hay de cada plato y toque **Guardar menú de hoy**.
+Los platos sin porciones no se pueden vender. **Texto para WhatsApp** arma el menú listo para copiar y pegar en su grupo o a sus clientes.
+
+**Recetas y precios.** Toque *Editar* en un plato: cambie el precio o la cantidad de cada insumo por porción.
+Más abajo ajusta el costo de cada insumo. Los cambios afectan las ventas futuras, no las pasadas.
+
+**Exportar.** Elija las fechas (AAAA-MM-DD) y descargue ventas o movimientos en CSV. Se abre en Excel.
+El archivo queda en *Descargas* (escritorio) o en la carpeta de la app (celular).
+
+**Equipo.** Cree la cuenta de un vendedor con su correo y una clave inicial de al menos 10 caracteres.
+Requiere conexión. Entréguele la clave y pídale que la cambie en su primer ingreso.
+
+**Si algo sale mal.**
+- *"Sin conexión · pendientes: N"*: sus ventas están guardadas; no hace falta hacer nada.
+- *"Conflicto 409"*: el servidor ya tiene una operación distinta con ese mismo registro. No se envió de nuevo; avise al soporte.
+- *"Sesión expirada"*: ingrese de nuevo. Sus operaciones pendientes siguen guardadas.
+- *"N de otra sesión"*: hay operaciones de otra cuenta en este equipo. Se enviarán cuando esa persona ingrese.
+
+## 7. Manual del vendedor
+
+Entre con su correo. Puede **vender**, **registrar encargos**, **entregar o cancelar encargos**,
+**registrar mermas y salidas**, **cobrar fiados** y **ver el menú del día** (también el texto de WhatsApp).
+No ve costos, ganancias ni la caja, y no puede cargar entradas de mercadería.
+
+## 8. Seguridad y límites conocidos
+
+- Contraseñas con **Argon2**; tokens **JWT** con expiración; cada endpoint valida rol y estado del local.
+- Un local **suspendido** deja de operar de inmediato, incluso con un token vigente.
+- Las contraseñas de vendedores **no** se guardan en el equipo (el alta va en línea).
+- **Escritorio:** la sesión se guarda en un archivo solo legible por su usuario, no en el llavero del sistema
+  (DPAPI en Windows o Keychain en macOS). Está pendiente.
+- **Tiempo real:** el bus de eventos es en memoria: funciona con **una** instancia de la API.
+  Para varias instancias hay que cambiarlo por LISTEN/NOTIFY.
+- **Alta y baja de vendedores:** hoy la app solo crea vendedores. Listarlos y desactivarlos requiere endpoints nuevos.
+- **Firma de la APK de producción:** pendiente (hoy se genera la versión de depuración).
+
+## 9. Estado del proyecto
+
+| Fase | Contenido | Estado |
+|---|---|---|
+| 1 | Backend multitenant, migraciones, roles, aislamiento, pruebas | Completa |
+| 2 | Operación rural, métricas por calendario, caja, CSV, seed, idempotencia estricta | Completa |
+| 3 | App KMP offline-first, sesión segura, reconexión inmediata | Completa |
+| 4 | Aislamiento del outbox por sesión, paridad de pantallas, venta rápida, CI y documentación | En revisión |
+| 5 | Despliegue en DBaaS, APK firmada, instalador de Windows, endurecimiento | Pendiente |
+
+**Retiro de la app Flutter (`app_tienda/`).** Es la versión anterior. Se archivará cuando la app Kotlin
+esté validada visualmente en Android y escritorio. No se usa para producción.
+
+## 10. Licencia y créditos
+
+Proyecto académico del taller de Ingeniería de Software (Universidad San Sebastián). Uso del código sujeto a
+acuerdo con el equipo responsable.

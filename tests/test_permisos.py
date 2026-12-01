@@ -7,6 +7,7 @@ def test_login_correcto_y_credenciales_erroneas(client, escenario):
     assert ok.status_code == 200
     assert ok.json()["rol"] == "dueno"
     assert ok.json()["local_id"] == escenario["local_a"]
+    assert ok.json()["usuario_id"] == escenario["usuarios"]["a_dueno"]
     assert login(client, "dueno@a.cl", "otra-clave-incorrecta").status_code == 401
     assert login(client, "nadie@x.cl").status_code == 401
 

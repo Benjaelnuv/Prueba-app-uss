@@ -7,6 +7,8 @@ import com.tienda.shared.sync.ColaSincronizacion
 import com.tienda.shared.sync.EstadoOperacion
 import com.tienda.shared.sync.MENSAJE_DUPLICADA
 import com.tienda.shared.sync.MemoriaAlmacen
+import com.tienda.shared.sync.SESION_PRUEBA
+import com.tienda.shared.sync.Identidad
 import com.tienda.shared.sesion.AlmacenSesion
 import com.tienda.shared.sesion.SesionGuardada
 import com.tienda.shared.sync.Motivo
@@ -45,7 +47,7 @@ class TiendaAppTest {
             val ruta = req.url.encodedPath
             if (ruta == "/api/auth/login") {
                 tokenValido = nuevoToken
-                return respond("""{"access_token":"$nuevoToken","rol":"dueno","local_id":"L1","expira_en":"2030-01-01T00:00:00+00:00"}""",
+                return respond("""{"access_token":"$nuevoToken","rol":"dueno","local_id":"L1","usuario_id":"U1","expira_en":"2030-01-01T00:00:00+00:00"}""",
                     HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
             }
             val autorizado = req.headers[io.ktor.http.HttpHeaders.Authorization] == "Bearer $tokenValido"
@@ -97,12 +99,13 @@ class TiendaAppTest {
         }
     }
 
-    private fun montar(servidor: Servidor, sesiones: MemoriaSesion? = null): Pair<TiendaApp, MemoriaAlmacen> {
+    private suspend fun montar(servidor: Servidor, sesiones: MemoriaSesion? = null): Pair<TiendaApp, MemoriaAlmacen> {
         val engine = MockEngine { req -> servidor.run { manejar(req) } }
         val almacen = MemoriaAlmacen()
         val cliente = ClienteTienda("http://test.local", engine)
         cliente.fijarToken("token-de-prueba")
         val cola = ColaSincronizacion(almacen, cliente)
+        cola.fijarIdentidad(SESION_PRUEBA)
         return TiendaApp(cliente, almacen, almacen, cola, sesiones) to almacen
     }
 
@@ -229,10 +232,9 @@ class TiendaAppTest {
 
         // "Reinicio": app nueva, mismo almacenamiento seguro
         val (nueva, _) = montar(servidor, sesiones)
-        nueva.fijarToken(null)
         val restaurada = nueva.restaurarSesion()
         assertEquals("token-nuevo", restaurada?.token)
-        assertEquals("token-nuevo", nueva.cola.let { restaurada?.token })
+        assertEquals(Identidad("L1", "U1"), nueva.cola.identidadActiva)
     }
 
     @Test

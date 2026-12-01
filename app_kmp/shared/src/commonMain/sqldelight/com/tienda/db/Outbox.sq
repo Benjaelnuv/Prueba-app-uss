@@ -1,6 +1,5 @@
--- Cola local (outbox) de operaciones pendientes de enviar, y caché del menú para vender sin red.
--- El client_uuid se genera en el dispositivo y se guarda ANTES de enviar: así un reintento
--- nunca crea un duplicado en el servidor.
+-- Cola local (outbox) y caché del menú. Versión 2: cada operación lleva local_id y usuario_id.
+-- El client_uuid se genera en el dispositivo y se guarda ANTES de enviar: un reintento nunca duplica.
 
 CREATE TABLE operacion (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -12,10 +11,13 @@ CREATE TABLE operacion (
     estado TEXT NOT NULL CHECK (estado IN ('PENDIENTE', 'SINCRONIZADA', 'CONFLICTO', 'RECHAZADA')),
     intentos INTEGER NOT NULL DEFAULT 0,
     mensaje TEXT,
-    creado_en INTEGER NOT NULL
+    creado_en INTEGER NOT NULL,
+    local_id TEXT NOT NULL DEFAULT '',
+    usuario_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX operacion_estado_idx ON operacion(estado, id);
+CREATE INDEX operacion_sesion_idx ON operacion(local_id, usuario_id, estado, id);
 
 CREATE TABLE menu_cache (
     almuerzo_id INTEGER NOT NULL PRIMARY KEY,
@@ -25,14 +27,20 @@ CREATE TABLE menu_cache (
 );
 
 insertarOperacion:
-INSERT INTO operacion (tipo, client_uuid, metodo, ruta, cuerpo, estado, intentos, mensaje, creado_en)
-VALUES (?, ?, ?, ?, ?, 'PENDIENTE', 0, NULL, ?);
+INSERT INTO operacion (tipo, client_uuid, metodo, ruta, cuerpo, estado, intentos, mensaje, creado_en, local_id, usuario_id)
+VALUES (?, ?, ?, ?, ?, 'PENDIENTE', 0, NULL, ?, ?, ?);
 
 ultimoId:
 SELECT last_insert_rowid();
 
-pendientes:
-SELECT * FROM operacion WHERE estado = 'PENDIENTE' ORDER BY id;
+pendientesDeSesion:
+SELECT * FROM operacion WHERE estado = 'PENDIENTE' AND local_id = ? AND usuario_id = ? ORDER BY id;
+
+contarPendientesDeSesion:
+SELECT COUNT(*) FROM operacion WHERE estado = 'PENDIENTE' AND local_id = ? AND usuario_id = ?;
+
+contarPendientesTotal:
+SELECT COUNT(*) FROM operacion WHERE estado = 'PENDIENTE';
 
 recientes:
 SELECT * FROM operacion ORDER BY id DESC LIMIT ?;

@@ -8,34 +8,50 @@ import com.tienda.shared.dominio.ResumenFinanciero
 import com.tienda.shared.dominio.aModelo
 import com.tienda.shared.dominio.aResumen
 import com.tienda.shared.red.ClienteTienda
+import com.tienda.shared.red.CierreDto
+import com.tienda.shared.red.CierreResumen
+import com.tienda.shared.red.CostoAlmuerzo
+import com.tienda.shared.red.CostoInsumoPatch
 import com.tienda.shared.red.EncargoDto
 import com.tienda.shared.red.EncargoResumen
 import com.tienda.shared.red.EntregaDto
+import com.tienda.shared.red.IngredienteDto
+import com.tienda.shared.red.InsumoDetalle
 import com.tienda.shared.red.ItemVentaDto
 import com.tienda.shared.red.LoginRespuesta
+import com.tienda.shared.red.MenuDto
 import com.tienda.shared.red.MovimientoDto
 import com.tienda.shared.red.PagoFiadoDto
+import com.tienda.shared.red.PorcionDto
+import com.tienda.shared.red.PrecioPatch
+import com.tienda.shared.red.RecetaDto
+import com.tienda.shared.red.RecetaLinea
+import com.tienda.shared.red.RespuestaCruda
+import com.tienda.shared.red.StockDto
+import com.tienda.shared.red.VendedorDto
 import com.tienda.shared.red.VentaDto
+import com.tienda.shared.sesion.AlmacenSesion
+import com.tienda.shared.sesion.SesionGuardada
 import com.tienda.shared.sync.AlmacenOutbox
 import com.tienda.shared.sync.CacheMenu
 import com.tienda.shared.sync.ColaSincronizacion
+import com.tienda.shared.sync.EstadoOperacion
+import com.tienda.shared.sync.EstadoSync
+import com.tienda.shared.sync.Identidad
+import com.tienda.shared.sync.MENSAJE_DUPLICADA
+import com.tienda.shared.sync.Motivo
 import com.tienda.shared.sync.OperacionOutbox
 import com.tienda.shared.sync.ResumenSync
-import com.tienda.shared.sync.EstadoSync
 import com.tienda.shared.sync.nuevoClientUuid
-import com.tienda.shared.sesion.AlmacenSesion
-import com.tienda.shared.sesion.SesionGuardada
-import com.tienda.shared.sync.EstadoOperacion
-import com.tienda.shared.sync.Motivo
-import com.tienda.shared.sync.MENSAJE_DUPLICADA
-import com.tienda.shared.red.StockDto
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /**
  * Fachada de la lógica de negocio para la UI (commonMain, sin Compose).
- * Las escrituras van SIEMPRE a la cola local con client_uuid fijo; las lecturas son en línea.
+ * - Escrituras: siempre a la cola local, ligadas a la sesión activa (local_id + usuario_id).
+ * - Lecturas: en línea.
+ * - Datos sensibles (contraseñas de vendedores) NUNCA se guardan en la cola: se envían en línea.
  */
 class TiendaApp(
     private val cliente: ClienteTienda,
@@ -48,56 +64,56 @@ class TiendaApp(
 
     val estadoSync: StateFlow<EstadoSync> get() = cola.estado
 
-    /** Inicia sesión y guarda el token en el almacenamiento seguro (si hay uno). */
+    // ------------------------------------------------------------------ sesión
+
+    /** Inicia sesión: fija token, identidad (local + usuario) y guarda la sesión. */
     suspend fun iniciarSesion(email: String, password: String): LoginRespuesta {
         val r = cliente.login(email, password)
-        sesiones?.guardar(SesionGuardada(cliente.url, email, r.accessToken, r.rol, r.localId, r.expiraEn))
+        val local = r.localId ?: throw IllegalStateException("Este usuario no tiene local asignado")
+        val usuario = r.usuarioId ?: throw IllegalStateException("El servidor no informó el usuario")
+        cola.fijarIdentidad(Identidad(local, usuario))
+        sesiones?.guardar(SesionGuardada(cliente.url, email, r.accessToken, r.rol, local, usuario, r.expiraEn))
         return r
     }
 
-    /** Restaura la sesión guardada en un arranque anterior. Null si no hay ninguna. */
+    /** Restaura la sesión guardada en un arranque anterior. Null si no hay una utilizable. */
     suspend fun restaurarSesion(): SesionGuardada? {
         val guardada = sesiones?.leer() ?: return null
+        val local = guardada.localId ?: return null
+        val usuario = guardada.usuarioId ?: return null
         cliente.fijarToken(guardada.token)
+        cola.fijarIdentidad(Identidad(local, usuario))
         return guardada
     }
 
     /**
-     * Cierra sesión: borra el token, pero NO el outbox. Devuelve cuántas operaciones
-     * quedan pendientes para que la UI avise antes de confirmar.
+     * Cierra sesión: borra token e identidad, NO el outbox. Devuelve cuántas operaciones
+     * de ESTA sesión quedan pendientes, para que la UI avise antes de confirmar.
      */
     suspend fun cerrarSesion(): Long {
+        val pendientes = cola.identidadActiva?.let { almacen.contarPendientesDe(it) } ?: 0L
         cliente.fijarToken(null)
+        cola.fijarIdentidad(null)
         sesiones?.borrar()
-        return almacen.contar(EstadoOperacion.PENDIENTE)
+        return pendientes
     }
 
-    /** Estado de una operación concreta (para mostrar éxito, encolado o conflicto 409). */
-    suspend fun estadoOperacion(clientUuid: String): OperacionOutbox? =
-        almacen.recientes(200).firstOrNull { it.clientUuid == clientUuid }
+
+    // ------------------------------------------------------------------ escrituras (cola)
 
     /** Venta offline-first: se guarda en la cola aunque no haya red. Devuelve el client_uuid. */
     suspend fun registrarVenta(items: Map<Long, Int>, medioPago: String, cliente: String = ""): String {
         val uuid = nuevoClientUuid()
-        val cuerpo = json.encodeToString(VentaDto(
-            clientUuid = uuid,
-            medioPago = medioPago,
-            clienteNombre = cliente,
-            items = items.map { (almuerzo, cantidad) -> ItemVentaDto(almuerzo, cantidad) },
-        ))
+        val cuerpo = json.encodeToString(VentaDto(uuid, medioPago, cliente,
+            items.map { (almuerzo, cantidad) -> ItemVentaDto(almuerzo, cantidad) }))
         cola.encolar("venta", uuid, "POST", "/api/ventas", cuerpo)
         return uuid
     }
 
     suspend fun registrarEncargo(cliente: String, horaRetiroIso: String, modalidad: String, items: Map<Long, Int>): String {
         val uuid = nuevoClientUuid()
-        val cuerpo = json.encodeToString(EncargoDto(
-            clientUuid = uuid,
-            clienteNombre = cliente,
-            horaRetiro = horaRetiroIso,
-            modalidad = modalidad,
-            items = items.map { (almuerzo, cantidad) -> ItemVentaDto(almuerzo, cantidad) },
-        ))
+        val cuerpo = json.encodeToString(EncargoDto(uuid, cliente, horaRetiroIso, modalidad,
+            items.map { (almuerzo, cantidad) -> ItemVentaDto(almuerzo, cantidad) }))
         cola.encolar("encargo.crear", uuid, "POST", "/api/encargos", cuerpo)
         return uuid
     }
@@ -126,34 +142,69 @@ class TiendaApp(
 
     suspend fun registrarMovimiento(insumoId: Long, tipo: String, cantidad: Milesimas, nota: String = ""): String {
         val uuid = nuevoClientUuid()
-        cola.encolar("movimiento", uuid, "POST", "/api/movimientos", json.encodeToString(
-            MovimientoDto(uuid, insumoId, tipo, cantidad.aContrato(), nota)))
+        cola.encolar("movimiento", uuid, "POST", "/api/movimientos",
+            json.encodeToString(MovimientoDto(uuid, insumoId, tipo, cantidad.aContrato(), nota)))
         return uuid
     }
 
-    suspend fun sincronizar(): ResumenSync = cola.procesarPendientes()
-
-    suspend fun operacionesRecientes(limite: Int = 20): List<OperacionOutbox> = almacen.recientes(limite)
-
-    suspend fun almuerzos(): List<Almuerzo> {
-        val lista = cliente.almuerzos().map { it.aModelo() }
-        cache.guardarMenu(lista)
-        return lista
+    /** Cierre de caja del día (fecha null = hoy en la zona del local). */
+    suspend fun cerrarCaja(fecha: String? = null): String {
+        val uuid = nuevoClientUuid()
+        cola.encolar("caja.cierre", uuid, "POST", "/api/cierres", json.encodeToString(CierreDto(fecha)))
+        return uuid
     }
 
-    /** Menú para vender sin red: última copia descargada. */
-    suspend fun menuLocal(): List<Almuerzo> = cache.menu()
+    /** Menú del día: porciones de cada almuerzo (los no listados quedan sin cupo). */
+    suspend fun fijarMenuDelDia(porciones: Map<Long, Int>): String {
+        val uuid = nuevoClientUuid()
+        val cuerpo = MenuDto(porciones.map { (id, n) -> PorcionDto(id, n) })
+        cola.encolar("menu.fijar", uuid, "PUT", "/api/menu-del-dia", json.encodeToString(cuerpo))
+        return uuid
+    }
 
-    suspend fun encargos(estado: String? = null): List<EncargoResumen> = cliente.encargos(estado)
+    suspend fun cambiarPrecio(almuerzoId: Long, precio: Dinero): String {
+        val uuid = nuevoClientUuid()
+        cola.encolar("almuerzo.precio", uuid, "PATCH", "/api/almuerzos/$almuerzoId",
+            json.encodeToString(PrecioPatch(precio.toString())))
+        return uuid
+    }
 
-    suspend fun fiados(): List<DeudaFiado> = cliente.fiados().map { it.aModelo() }
+    /** Reemplaza la receta completa. Afecta costos futuros; las ventas pasadas conservan su costo. */
+    suspend fun guardarReceta(almuerzoId: Long, ingredientes: Map<Long, Milesimas>): String {
+        val uuid = nuevoClientUuid()
+        val cuerpo = RecetaDto(ingredientes.map { (insumo, cant) -> IngredienteDto(insumo, cant.aContrato()) })
+        cola.encolar("receta.guardar", uuid, "PUT", "/api/almuerzos/$almuerzoId/receta", json.encodeToString(cuerpo))
+        return uuid
+    }
 
-    suspend fun metricas(periodo: String, fecha: String? = null): ResumenFinanciero =
-        cliente.metricas(periodo, fecha).aResumen()
+    suspend fun cambiarCostoInsumo(insumoId: Long, costo: Dinero): String {
+        val uuid = nuevoClientUuid()
+        cola.encolar("insumo.costo", uuid, "PATCH", "/api/insumos/$insumoId",
+            json.encodeToString(CostoInsumoPatch(costo.toString())))
+        return uuid
+    }
 
-    suspend fun textoWhatsapp(): String = cliente.textoWhatsapp()
+    // ------------------------------------------------------------------ en línea (no se encolan)
 
-    suspend fun stock(): List<StockDto> = cliente.stock()
+    /**
+     * Alta de vendedor. No se encola: la contraseña no debe quedar guardada en el equipo.
+     * Devuelve el resultado en línea con mensaje claro.
+     */
+    suspend fun crearVendedor(email: String, password: String): ResultadoAccion {
+        val cuerpo = json.encodeToString(VendedorDto(email, password))
+        return when (val r = cliente.enviar("POST", "/api/usuarios", cuerpo)) {
+            RespuestaCruda.SinConexion -> ResultadoAccion.Rechazada("Sin conexión: el vendedor no se creó. Intente con señal.")
+            is RespuestaCruda.Recibida -> when (r.codigo) {
+                201 -> ResultadoAccion.Sincronizada("Vendedor creado: $email")
+                409 -> ResultadoAccion.Conflicto("Ese correo ya está registrado")
+                403 -> ResultadoAccion.Rechazada("Solo el dueño puede crear vendedores")
+                422 -> ResultadoAccion.Rechazada("Revise el correo y una contraseña de al menos 10 caracteres")
+                else -> ResultadoAccion.Rechazada("No se pudo crear el vendedor (HTTP ${r.codigo})")
+            }
+        }
+    }
+
+    suspend fun sincronizar(): ResumenSync = cola.procesarPendientes()
 
     /**
      * Sincroniza y traduce el resultado de UNA operación a un mensaje claro:
@@ -176,8 +227,34 @@ class TiendaApp(
         }
     }
 
-    fun fijarToken(token: String?) = cliente.fijarToken(token)
+    suspend fun operacionesRecientes(limite: Int = 20): List<OperacionOutbox> = almacen.recientes(limite)
+
+    suspend fun estadoOperacion(clientUuid: String): OperacionOutbox? =
+        almacen.recientes(200).firstOrNull { it.clientUuid == clientUuid }
+
+    // ------------------------------------------------------------------ lecturas
+
+    suspend fun almuerzos(): List<Almuerzo> {
+        val lista = cliente.almuerzos().map { it.aModelo() }
+        cache.guardarMenu(lista)
+        return lista
+    }
+
+    /** Menú para vender sin red: última copia descargada. */
+    suspend fun menuLocal(): List<Almuerzo> = cache.menu()
+
+    suspend fun encargos(estado: String? = null): List<EncargoResumen> = cliente.encargos(estado)
+    suspend fun fiados(): List<DeudaFiado> = cliente.fiados().map { it.aModelo() }
+    suspend fun metricas(periodo: String, fecha: String? = null): ResumenFinanciero = cliente.metricas(periodo, fecha).aResumen()
+    suspend fun textoWhatsapp(): String = cliente.textoWhatsapp()
+    suspend fun stock(): List<StockDto> = cliente.stock()
+    suspend fun cierres(): List<CierreResumen> = cliente.cierres()
+    suspend fun insumos(): List<InsumoDetalle> = cliente.insumos()
+    suspend fun receta(almuerzoId: Long): List<RecetaLinea> = cliente.receta(almuerzoId)
+    suspend fun costos(): List<CostoAlmuerzo> = cliente.costos()
+
+    /** Exporta ventas o movimientos del rango (fechas YYYY-MM-DD en el calendario del local). */
+    suspend fun exportarCsv(tipo: String, desde: String, hasta: String): String = cliente.exportarCsv(tipo, desde, hasta)
 
     fun cerrar() = cliente.cerrar()
-
 }
