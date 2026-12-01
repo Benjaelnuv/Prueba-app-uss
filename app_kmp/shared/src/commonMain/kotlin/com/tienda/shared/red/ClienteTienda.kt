@@ -43,6 +43,7 @@ class ClienteTienda(
     engine: HttpClientEngine,
 ) : EnvioRed {
     private val base = baseUrl.trimEnd('/')
+    val url: String get() = base
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
     private val http = HttpClient(engine) {
         expectSuccess = false
@@ -63,6 +64,9 @@ class ClienteTienda(
         token = respuesta.accessToken
         return respuesta
     }
+
+    suspend fun stock(): List<StockDto> =
+        solicitar("GET", "/api/stock", null, kotlinx.serialization.builtins.ListSerializer(StockDto.serializer()))
 
     suspend fun almuerzos(): List<AlmuerzoResumen> =
         solicitar("GET", "/api/almuerzos", null, kotlinx.serialization.builtins.ListSerializer(AlmuerzoResumen.serializer()))

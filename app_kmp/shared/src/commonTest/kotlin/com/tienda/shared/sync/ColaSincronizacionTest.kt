@@ -2,6 +2,8 @@ package com.tienda.shared.sync
 
 import com.tienda.shared.red.EnvioRed
 import com.tienda.shared.red.RespuestaCruda
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -213,5 +215,39 @@ class ColaSincronizacionTest {
         val b = nuevoClientUuid()
         assertTrue(a != b)
         assertEquals(36, a.length)
+    }
+}
+
+class DespertarColaTest {
+    @Test
+    fun despertarEnviaAlInstanteSinEsperarElCicloDeDiez() = kotlinx.coroutines.test.runTest {
+        val almacen = MemoriaAlmacen()
+        val servidor = ServidorFalso()
+        val cola = ColaSincronizacion(almacen, servidor)
+        backgroundScope.launch { cola.bucleDeReintentos() }
+        runCurrent()                                        // primera pasada: cola vacía, duerme 10 s
+
+        val id = cola.encolar("venta", "d1", "POST", "/api/ventas",
+            """{"client_uuid":"d1","medio_pago":"efectivo","items":[{"almuerzo_id":1,"cantidad":1}]}""")
+        assertEquals(EstadoOperacion.PENDIENTE, almacen.estado(id))
+
+        cola.despertar()                                    // llega la señal del sistema
+        runCurrent()                                        // sin avanzar el reloj virtual
+        assertEquals(EstadoOperacion.SINCRONIZADA, almacen.estado(id))
+        assertEquals(1, servidor.envios.size)
+    }
+
+    @Test
+    fun variosDespertaresSeguidosNoDuplicanEnvios() = kotlinx.coroutines.test.runTest {
+        val almacen = MemoriaAlmacen()
+        val servidor = ServidorFalso()
+        val cola = ColaSincronizacion(almacen, servidor)
+        backgroundScope.launch { cola.bucleDeReintentos() }
+        runCurrent()
+        cola.encolar("venta", "e1", "POST", "/api/ventas",
+            """{"client_uuid":"e1","medio_pago":"efectivo","items":[{"almuerzo_id":1,"cantidad":1}]}""")
+        repeat(5) { cola.despertar() }
+        runCurrent()
+        assertEquals(1, servidor.envios.size)
     }
 }

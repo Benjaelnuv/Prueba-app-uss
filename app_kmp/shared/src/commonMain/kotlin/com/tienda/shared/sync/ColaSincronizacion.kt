@@ -4,7 +4,8 @@ import com.tienda.shared.red.EnvioRed
 import com.tienda.shared.red.RespuestaCruda
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,6 +61,7 @@ class ColaSincronizacion(
 ) {
     private val mutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
+    private val canalDespertar = Channel<Unit>(Channel.CONFLATED)
     private val _estado = MutableStateFlow(EstadoSync())
     val estado: StateFlow<EstadoSync> = _estado.asStateFlow()
 
@@ -116,8 +118,16 @@ class ColaSincronizacion(
     }
 
     /**
-     * Bucle de reintento automático: vuelve a intentar cada 10 s; tras fallos de red espera
-     * más (5 s, 10 s... tope 60 s) y, al recuperar conexión, envía de inmediato.
+     * Despierta el bucle ahora mismo (p. ej. el sistema avisó que volvió la señal).
+     * Varias llamadas seguidas se funden en una sola. Seguro desde cualquier hilo.
+     */
+    fun despertar() {
+        canalDespertar.trySend(Unit)
+    }
+
+    /**
+     * Bucle de reintento automático: revisa cada 10 s; tras fallos de red espera más
+     * (5 s, 10 s... tope 60 s). Se despierta de inmediato con despertar().
      */
     suspend fun bucleDeReintentos() {
         var fallos = 0
@@ -130,7 +140,8 @@ class ColaSincronizacion(
                 null
             }
             fallos = if (resumen == null || resumen.motivo != null) fallos + 1 else 0
-            delay(if (fallos == 0) intervaloNormalMs else esperaTrasFallos(fallos))
+            val espera = if (fallos == 0) intervaloNormalMs else esperaTrasFallos(fallos)
+            withTimeoutOrNull(espera) { canalDespertar.receive() }
         }
     }
 

@@ -2,6 +2,7 @@ package com.tienda.app
 
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
+import com.tienda.shared.AlmacenSesionEscritorio
 import com.tienda.shared.crearTiendaDbEscritorio
 import io.ktor.client.engine.cio.CIO
 import kotlinx.coroutines.CoroutineScope
@@ -10,10 +11,11 @@ import kotlinx.coroutines.SupervisorJob
 import java.io.File
 
 fun main() = application {
-    val archivo = File(System.getProperty("user.home"), "tienda-local.db").path
-    val db = crearTiendaDbEscritorio(archivo)
-    val ensamblaje = Ensamblaje(db, { CIO.create() }, CoroutineScope(SupervisorJob() + Dispatchers.IO))
+    val carpeta = File(System.getProperty("user.home"), ".tienda").apply { mkdirs() }
+    val db = crearTiendaDbEscritorio(File(carpeta, "tienda-local.db").path)
+    val sesiones = AlmacenSesionEscritorio(File(carpeta, "sesion.dat"))
+    val ensamblaje = Ensamblaje(db, sesiones, { CIO.create() }, CoroutineScope(SupervisorJob() + Dispatchers.IO))
     Window(onCloseRequest = ::exitApplication, title = "Mi Tienda") {
-        TiendaCompose { url -> ensamblaje.obtener(url) }
+        TiendaCompose(crear = { url -> ensamblaje.obtener(url) }, sesiones = sesiones)
     }
 }

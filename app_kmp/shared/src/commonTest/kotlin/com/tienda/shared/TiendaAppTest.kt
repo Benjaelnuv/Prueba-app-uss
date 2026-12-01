@@ -1,11 +1,15 @@
 package com.tienda.shared
 
 import com.tienda.shared.dominio.Dinero
+import com.tienda.shared.ResultadoAccion
 import com.tienda.shared.red.ClienteTienda
 import com.tienda.shared.sync.ColaSincronizacion
 import com.tienda.shared.sync.EstadoOperacion
 import com.tienda.shared.sync.MENSAJE_DUPLICADA
 import com.tienda.shared.sync.MemoriaAlmacen
+import com.tienda.shared.sesion.AlmacenSesion
+import com.tienda.shared.sesion.SesionGuardada
+import com.tienda.shared.sync.Motivo
 import com.tienda.shared.dominio.Milesimas
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -32,12 +36,22 @@ class TiendaAppTest {
         val encargosCancelados = mutableSetOf<Long>()
         val cuerpos = mutableListOf<String>()
         var perderRespuestaUnaVez = false
+        var tokenValido: String? = "token-de-prueba"
+        var nuevoToken = "token-nuevo"
 
         fun MockRequestHandleScope.manejar(req: HttpRequestData): HttpResponseData {
             if (!enLinea) throw java.io.IOException("sin red")
             val cuerpo = (req.body as? TextContent)?.text ?: ""
-            cuerpos += cuerpo
             val ruta = req.url.encodedPath
+            if (ruta == "/api/auth/login") {
+                tokenValido = nuevoToken
+                return respond("""{"access_token":"$nuevoToken","rol":"dueno","local_id":"L1","expira_en":"2030-01-01T00:00:00+00:00"}""",
+                    HttpStatusCode.OK, headersOf("Content-Type", "application/json"))
+            }
+            val autorizado = req.headers[io.ktor.http.HttpHeaders.Authorization] == "Bearer $tokenValido"
+            if (!autorizado) return respond("""{"detail":"Token inválido o ausente"}""",
+                HttpStatusCode.Unauthorized, headersOf("Content-Type", "application/json"))
+            cuerpos += cuerpo
             val json = { contenido: String -> respond(contenido, HttpStatusCode.fromValue(200), headersOf("Content-Type", "application/json")) }
             return when {
                 ruta == "/api/ventas" -> {
@@ -83,13 +97,13 @@ class TiendaAppTest {
         }
     }
 
-    private fun montar(servidor: Servidor): Pair<TiendaApp, MemoriaAlmacen> {
+    private fun montar(servidor: Servidor, sesiones: MemoriaSesion? = null): Pair<TiendaApp, MemoriaAlmacen> {
         val engine = MockEngine { req -> servidor.run { manejar(req) } }
         val almacen = MemoriaAlmacen()
         val cliente = ClienteTienda("http://test.local", engine)
         cliente.fijarToken("token-de-prueba")
         val cola = ColaSincronizacion(almacen, cliente)
-        return TiendaApp(cliente, almacen, almacen, cola) to almacen
+        return TiendaApp(cliente, almacen, almacen, cola, sesiones) to almacen
     }
 
     @Test
@@ -162,4 +176,104 @@ class TiendaAppTest {
         assertTrue(servidor.cuerpos.any { it.contains("\"monto\":\"2000.00\"") }, servidor.cuerpos.toString())
         assertTrue(servidor.cuerpos.any { it.contains("\"cantidad\":\"12.500\"") }, servidor.cuerpos.toString())
     }
+
+    // ---------------------------------------------------------------- resultados por acción
+
+    @Test
+    fun resultadoPendienteCuandoNoHayRed() = runTest {
+        val servidor = Servidor().apply { enLinea = false }
+        val (app, _) = montar(servidor)
+        val uuid = app.registrarVenta(mapOf(1L to 1), "efectivo")
+        val r = app.enviarYResumir(uuid)
+        assertTrue(r is ResultadoAccion.Pendiente, r.toString())
+        assertTrue(r.texto.contains("se enviará al recuperar señal"))
+    }
+
+    @Test
+    fun resultadoSincronizadaCuandoHayRed() = runTest {
+        val (app, _) = montar(Servidor())
+        val r = app.enviarYResumir(app.registrarVenta(mapOf(1L to 1), "efectivo"))
+        assertTrue(r is ResultadoAccion.Sincronizada, r.toString())
+    }
+
+    @Test
+    fun resultadoConflictoMuestraEl409SinReenviar() = runTest {
+        val servidor = Servidor()
+        val (app, almacen) = montar(servidor)
+        val uuid = "uuid-conflicto"
+        // Dos operaciones con el MISMO client_uuid y contenido distinto (un bug del cliente, o un reintento alterado)
+        app.cola.encolar("venta", uuid, "POST", "/api/ventas",
+            """{"client_uuid":"$uuid","medio_pago":"efectivo","cliente_nombre":"","items":[{"almuerzo_id":1,"cantidad":1}]}""")
+        app.cola.encolar("venta", uuid, "POST", "/api/ventas",
+            """{"client_uuid":"$uuid","medio_pago":"efectivo","cliente_nombre":"","items":[{"almuerzo_id":1,"cantidad":7}]}""")
+
+        val r = app.enviarYResumir(uuid)
+        assertTrue(r is ResultadoAccion.Conflicto, r.toString())
+        assertTrue(r.texto.contains("409"), r.texto)
+        assertEquals(EstadoOperacion.CONFLICTO, almacen.filas.last().estado)
+
+        val envios = servidor.cuerpos.size
+        app.sincronizar()
+        assertEquals(envios, servidor.cuerpos.size, "el conflicto 409 no se reenvía")
+    }
+
+    // ---------------------------------------------------------------- sesión y expiración
+
+    @Test
+    fun laSesionSobreviveAlReinicioYSeRestauraSinPedirClave() = runTest {
+        val sesiones = MemoriaSesion()
+        val servidor = Servidor()
+        val (app, _) = montar(servidor, sesiones)
+        app.iniciarSesion("dueno@x.cl", "clave")
+        assertEquals("dueno@x.cl", sesiones.guardada?.email)
+
+        // "Reinicio": app nueva, mismo almacenamiento seguro
+        val (nueva, _) = montar(servidor, sesiones)
+        nueva.fijarToken(null)
+        val restaurada = nueva.restaurarSesion()
+        assertEquals("token-nuevo", restaurada?.token)
+        assertEquals("token-nuevo", nueva.cola.let { restaurada?.token })
+    }
+
+    @Test
+    fun cerrarSesionBorraElTokenPeroNoElOutbox() = runTest {
+        val sesiones = MemoriaSesion()
+        val servidor = Servidor()
+        val (app, almacen) = montar(servidor, sesiones)
+        app.iniciarSesion("dueno@x.cl", "clave")
+        servidor.enLinea = false
+        app.registrarVenta(mapOf(1L to 1), "efectivo")
+        val pendientes = app.cerrarSesion()
+        assertEquals(1L, pendientes)
+        assertEquals(null, sesiones.guardada)
+        assertEquals(1, almacen.filas.size, "las operaciones pendientes se conservan")
+    }
+
+    @Test
+    fun expiracionPausaLaColaYAlReingresarSeEnviaCadaOperacionUnaVez() = runTest {
+        val sesiones = MemoriaSesion()
+        val servidor = Servidor()
+        val (app, almacen) = montar(servidor, sesiones)
+        val uuid = app.registrarVenta(mapOf(1L to 1), "efectivo")
+        servidor.tokenValido = "token-caducado"          // el token del equipo ya no vale
+
+        val r = app.sincronizar()
+        assertEquals(Motivo.SESION_EXPIRADA, r.motivo)
+        assertEquals(EstadoOperacion.PENDIENTE, almacen.filas.single().estado, "el outbox no se borra")
+        assertEquals(0, servidor.ventas.size)
+
+        app.iniciarSesion("dueno@x.cl", "clave")          // reingreso: token nuevo
+        val enviadas = app.sincronizar()
+        assertEquals(1, enviadas.sincronizadas)
+        assertEquals(1, servidor.ventas.size)
+        assertEquals(uuid, almacen.filas.single().clientUuid)
+    }
+}
+
+/** Almacenamiento de sesión en memoria para pruebas. */
+class MemoriaSesion : AlmacenSesion {
+    var guardada: SesionGuardada? = null
+    override suspend fun guardar(sesion: SesionGuardada) { guardada = sesion }
+    override suspend fun leer(): SesionGuardada? = guardada
+    override suspend fun borrar() { guardada = null }
 }

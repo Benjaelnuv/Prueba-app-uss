@@ -105,4 +105,54 @@ class IntegracionBackendTest {
         assertEquals(1, r2.conflictos)
         assertTrue(almacen.recientes(1).first().mensaje!!.contains("ya entregado"))
     }
+
+    @Test
+    fun encargoMermaYConflictoPorStockContraElBackendReal() = runBlocking {
+        assumeTrue("Backend no disponible en $base (omitido)", backendDisponible())
+        val (cliente, almacen, cola) = montar()
+        val app = TiendaApp(cliente, almacen, almacen, cola)
+        app.iniciarSesion("dueno@elcruce.demo", "demo-clave-2025")
+
+        // Encargo para dentro de 30 min (UTC) con un almuerzo que tenga porciones
+        val plato = app.almuerzos().first { it.porciones > 0 }
+        val hora = com.tienda.shared.sync.isoUtc(com.tienda.shared.sync.ahoraEpochMs() + 30 * 60_000L)
+        val uuidEncargo = app.registrarEncargo("Integración encargo", hora, "llevar", mapOf(plato.id to 1))
+        assertEquals(com.tienda.shared.ResultadoAccion.Sincronizada::class, app.enviarYResumir(uuidEncargo)::class)
+
+        // Merma mínima sobre un insumo con stock
+        val insumo = app.stock().first { Milesimas.parse(it.stock).valor > 0 }
+        val uuidMerma = app.registrarMovimiento(insumo.id, "merma", Milesimas.parse("0.001"), "integración")
+        assertEquals(com.tienda.shared.ResultadoAccion.Sincronizada::class, app.enviarYResumir(uuidMerma)::class)
+
+        // Salida imposible: el servidor responde 409 y la app lo muestra como conflicto (sin reenviar)
+        val uuidExceso = app.registrarMovimiento(insumo.id, "salida", Milesimas.parse("999999"), "exceso")
+        val resultado = app.enviarYResumir(uuidExceso)
+        assertTrue(resultado is com.tienda.shared.ResultadoAccion.Conflicto, resultado.toString())
+        assertTrue(resultado.texto.contains("409"))
+    }
+
+    @Test
+    fun sesionPersistidaSeRestauraContraElBackend() = runBlocking {
+        assumeTrue("Backend no disponible en $base (omitido)", backendDisponible())
+        val sesiones = object : com.tienda.shared.sesion.AlmacenSesion {
+            var guardada: com.tienda.shared.sesion.SesionGuardada? = null
+            override suspend fun guardar(sesion: com.tienda.shared.sesion.SesionGuardada) { guardada = sesion }
+            override suspend fun leer() = guardada
+            override suspend fun borrar() { guardada = null }
+        }
+        val cliente = ClienteTienda(base, CIO.create())
+        val almacen = SqlDelightAlmacen(crearTiendaDbEscritorio(":memory:"))
+        val app = TiendaApp(cliente, almacen, almacen, ColaSincronizacion(almacen, cliente), sesiones)
+        app.iniciarSesion("dueno@elcruce.demo", "demo-clave-2025")
+
+        // Otra instancia de la app, mismo almacenamiento de sesión: entra sin contraseña
+        val cliente2 = ClienteTienda(base, CIO.create())
+        val app2 = TiendaApp(cliente2, almacen, almacen, ColaSincronizacion(almacen, cliente2), sesiones)
+        val restaurada = app2.restaurarSesion()
+        assertEquals("dueno@elcruce.demo", restaurada?.email)
+        assertTrue(app2.almuerzos().isNotEmpty(), "la sesión restaurada debe poder leer datos")
+
+        app2.cerrarSesion()
+        assertEquals(null, sesiones.guardada)
+    }
 }

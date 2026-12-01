@@ -36,6 +36,7 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.sqldelight.android.driver)
             implementation(libs.ktor.client.cio)
+            implementation(libs.androidx.security.crypto)
         }
         jvmTest.dependencies {
             implementation(kotlin("test-junit"))

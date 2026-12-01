@@ -10,6 +10,17 @@ data class LoginRespuesta(
     @SerialName("access_token") val accessToken: String,
     val rol: String,
     @SerialName("local_id") val localId: String? = null,
+    @SerialName("expira_en") val expiraEn: String? = null,
+)
+
+@Serializable
+data class StockDto(
+    val id: Long,
+    val nombre: String,
+    val unidad: String,
+    val stock: String,
+    @SerialName("stock_minimo") val stockMinimo: String,
+    @SerialName("bajo_minimo") val bajoMinimo: Boolean,
 )
 
 @Serializable

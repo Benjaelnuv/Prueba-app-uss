@@ -23,6 +23,12 @@ import com.tienda.shared.sync.OperacionOutbox
 import com.tienda.shared.sync.ResumenSync
 import com.tienda.shared.sync.EstadoSync
 import com.tienda.shared.sync.nuevoClientUuid
+import com.tienda.shared.sesion.AlmacenSesion
+import com.tienda.shared.sesion.SesionGuardada
+import com.tienda.shared.sync.EstadoOperacion
+import com.tienda.shared.sync.Motivo
+import com.tienda.shared.sync.MENSAJE_DUPLICADA
+import com.tienda.shared.red.StockDto
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -36,12 +42,39 @@ class TiendaApp(
     private val almacen: AlmacenOutbox,
     private val cache: CacheMenu,
     val cola: ColaSincronizacion,
+    private val sesiones: AlmacenSesion? = null,
 ) {
     private val json = Json { explicitNulls = false }
 
     val estadoSync: StateFlow<EstadoSync> get() = cola.estado
 
-    suspend fun iniciarSesion(email: String, password: String): LoginRespuesta = cliente.login(email, password)
+    /** Inicia sesión y guarda el token en el almacenamiento seguro (si hay uno). */
+    suspend fun iniciarSesion(email: String, password: String): LoginRespuesta {
+        val r = cliente.login(email, password)
+        sesiones?.guardar(SesionGuardada(cliente.url, email, r.accessToken, r.rol, r.localId, r.expiraEn))
+        return r
+    }
+
+    /** Restaura la sesión guardada en un arranque anterior. Null si no hay ninguna. */
+    suspend fun restaurarSesion(): SesionGuardada? {
+        val guardada = sesiones?.leer() ?: return null
+        cliente.fijarToken(guardada.token)
+        return guardada
+    }
+
+    /**
+     * Cierra sesión: borra el token, pero NO el outbox. Devuelve cuántas operaciones
+     * quedan pendientes para que la UI avise antes de confirmar.
+     */
+    suspend fun cerrarSesion(): Long {
+        cliente.fijarToken(null)
+        sesiones?.borrar()
+        return almacen.contar(EstadoOperacion.PENDIENTE)
+    }
+
+    /** Estado de una operación concreta (para mostrar éxito, encolado o conflicto 409). */
+    suspend fun estadoOperacion(clientUuid: String): OperacionOutbox? =
+        almacen.recientes(200).firstOrNull { it.clientUuid == clientUuid }
 
     /** Venta offline-first: se guarda en la cola aunque no haya red. Devuelve el client_uuid. */
     suspend fun registrarVenta(items: Map<Long, Int>, medioPago: String, cliente: String = ""): String {
@@ -119,6 +152,29 @@ class TiendaApp(
         cliente.metricas(periodo, fecha).aResumen()
 
     suspend fun textoWhatsapp(): String = cliente.textoWhatsapp()
+
+    suspend fun stock(): List<StockDto> = cliente.stock()
+
+    /**
+     * Sincroniza y traduce el resultado de UNA operación a un mensaje claro:
+     * enviada, guardada en el equipo, conflicto 409 (no se reenvía) o rechazada.
+     */
+    suspend fun enviarYResumir(clientUuid: String): ResultadoAccion {
+        val resumen = cola.procesarPendientes()
+        val op = estadoOperacion(clientUuid)
+        return when {
+            op == null -> ResultadoAccion.Rechazada("La operación no está en la cola local")
+            op.estado == EstadoOperacion.SINCRONIZADA && op.mensaje == MENSAJE_DUPLICADA ->
+                ResultadoAccion.Sincronizada("Ya estaba registrada en el servidor: no se duplicó")
+            op.estado == EstadoOperacion.SINCRONIZADA -> ResultadoAccion.Sincronizada("Registrado y sincronizado")
+            op.estado == EstadoOperacion.CONFLICTO ->
+                ResultadoAccion.Conflicto("Conflicto 409: ${op.mensaje ?: "el servidor rechazó la operación"}. No se reenvió.")
+            op.estado == EstadoOperacion.RECHAZADA -> ResultadoAccion.Rechazada("Rechazada: ${op.mensaje ?: "datos inválidos"}")
+            resumen.motivo == Motivo.SESION_EXPIRADA ->
+                ResultadoAccion.Pendiente("Sesión expirada: queda guardado en el equipo. Reingrese para enviarlo.")
+            else -> ResultadoAccion.Pendiente("Guardado en el equipo: se enviará al recuperar señal.")
+        }
+    }
 
     fun fijarToken(token: String?) = cliente.fijarToken(token)
 
